@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0570B8" />
+      <stop offset="50%" stop-color="#044E8C" />
+      <stop offset="100%" stop-color="#022B56" />
+    </linearGradient>
+
+    
+    <filter id="glow" x="-15%" y="-15%" width="130%" height="130%">
+      <feGaussianBlur stdDeviation="4" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    
+    <linearGradient id="snowGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#D4EEFF" />
+    </linearGradient>
+    <linearGradient id="mountainBlue" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0369A1" />
+    </linearGradient>
+    <linearGradient id="mountainDark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#0C4A6E" />
+    </linearGradient>
+
+    
+    <linearGradient id="wGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="70%" stop-color="#E0F2FE" />
+      <stop offset="100%" stop-color="#BAE6FD" />
+    </linearGradient>
+
+    
+    <linearGradient id="shieldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E0F2FE" />
+      <stop offset="60%" stop-color="#7DD3FC" />
+      <stop offset="100%" stop-color="#4ADE80" />
+    </linearGradient>
+
+    
+    <linearGradient id="arrowWhiteGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#BAE6FD" />
+    </linearGradient>
+    <linearGradient id="arrowBlueGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0284C7" />
+      <stop offset="65%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#4ADE80" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="32" y="32" width="448" height="448" rx="88" ry="88" fill="url(#bgGrad)" />
+
+  
+  <circle cx="256" cy="256" r="196" fill="none" stroke="#BAE6FD" stroke-width="4" opacity="0.9" filter="url(#glow)" />
+
+  
+  <path d="M 142 152 L 256 122 L 370 152 L 370 232 C 370 296 322 346 256 368 C 190 346 142 296 142 232 Z" fill="#043A6E" fill-opacity="0.55" stroke="url(#shieldGrad)" stroke-width="7" stroke-linejoin="round" />
+
+  
+  <polygon points="256,104 148,292 364,292" fill="url(#mountainDark)" />
+  <polygon points="256,104 202,292 364,292" fill="url(#mountainBlue)" />
+
+  
+  <polygon points="256,104 205,194 226,182 241,202 256,178 273,200 288,180 307,194" fill="url(#snowGrad)" />
+
+  
+  <path d="M 164 196 L 194 196 L 222 276 L 256 206 L 290 276 L 318 196 L 348 196 L 304 316 L 278 316 L 256 266 L 234 316 L 208 316 Z" fill="url(#wGrad)" stroke="#03396C" stroke-width="5" stroke-linejoin="round" filter="url(#glow)" />
+
+  
+  <path d="M 184 310 A 96 96 0 0 0 330 306" fill="none" stroke="#4ADE80" stroke-width="8" stroke-linecap="round" />
+
+  
+  <path d="M 358 242 A 118 118 0 0 1 268 372" fill="none" stroke="url(#arrowBlueGrad)" stroke-width="18" stroke-linecap="round" />
+
+  
+  <path d="M 154 246 A 118 118 0 0 0 250 372" fill="none" stroke="url(#arrowWhiteGrad)" stroke-width="18" stroke-linecap="round" filter="url(#glow)" />
+  
+  <polygon points="244,348 284,373 244,398" fill="url(#arrowWhiteGrad)" filter="url(#glow)" />
+</svg>

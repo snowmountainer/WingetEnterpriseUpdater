@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.1"
+                           schemaVersion="1.0"
+                           xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Snowmountainer Stammkategorie</displayName>
+  <description>Stammkategorie für administrative Vorlagen von Snowmountainer.</description>
+  <resources>
+    <stringTable>
+      <string id="SnowmountainerRoot">Snowmountainer</string>
+      <string id="SnowmountainerRoot_Help">Konfigurationsrichtlinien für Snowmountainer Enterprise-Werkzeuge.</string>
+    </stringTable>
+  </resources>
+</policyDefinitionResources>

@@ -1,0 +1,33 @@
+# Runtime logs and lockfiles
+*.log
+Logs/
+orchestrator.lock
+
+# Runtime state and notification queues
+last-system-run.json
+notification-state.json
+pending-system.json
+Notifications/
+
+# Production / local configurations and license keys
+Config/settings.json
+Specifications/
+*Key.txt
+*.lic
+*.pfx
+*.p12
+
+# Temporary test and build artifacts
+*.tmp
+*.bak
+*.zip
+dist/
+out/
+RepositoryStructure.txt
+
+# Editor and OS metadata
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store

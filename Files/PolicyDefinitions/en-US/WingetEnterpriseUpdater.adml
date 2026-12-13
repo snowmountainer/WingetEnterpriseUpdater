@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.1"
+                           schemaVersion="1.0"
+                           xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Winget Enterprise Updater</displayName>
+  <description>Policies for the Snowmountainer automated WinGet package and update orchestrator.</description>
+  <resources>
+    <stringTable>
+      <string id="SUPPORTED_Windows10_0">Windows 10 / Windows 11</string>
+
+      <string id="WingetEnterpriseUpdaterCat">Winget Enterprise Updater</string>
+      <string id="WingetEnterpriseUpdaterCat_Help">Configures Snowmountainer Winget Enterprise Updater. Policy settings override local settings.json values.</string>
+
+      <string id="ScheduleNotifyCat">Schedule &amp; Notifications</string>
+      <string id="ScheduleNotifyCat_Help">Controls scheduled task triggers, execution cooldown, and user toast notifications.</string>
+
+      <string id="PackagesListsCat">Packages, Lists &amp; Process Mapping</string>
+      <string id="PackagesListsCat_Help">Configures Whitelist, Blacklist, RequiredPackages, installer overrides, and running process checks.</string>
+
+      <string id="PostTasksCat">PostTasks (Post-Deployment Actions)</string>
+      <string id="PostTasksCat_Help">Defines file, directory, and registry actions executed after a RequiredPackage is installed or updated.</string>
+
+      <!-- General & Execution -->
+      <string id="UpdateMode">Update Mode (UpdateMode)</string>
+      <string id="UpdateMode_Help">Determines which packages are updated during Phase 2 (All except blacklist, whitelist only, or disabled).</string>
+      <string id="UpdateMode_AllExceptBlacklist">AllExceptBlacklist (All except blacklist)</string>
+      <string id="UpdateMode_WhitelistOnly">WhitelistOnly (Whitelist only)</string>
+      <string id="UpdateMode_Disabled">Disabled</string>
+
+      <string id="TargetScope">Target Scope (TargetScope)</string>
+      <string id="TargetScope_Help">Sets the default installation scope for WinGet operations.</string>
+      <string id="TargetScope_System">System (Machine-wide)</string>
+      <string id="TargetScope_SystemOrUnknown">SystemOrUnknown (Machine-wide or unknown)</string>
+      <string id="TargetScope_User">User (User context)</string>
+      <string id="TargetScope_Any">Any</string>
+
+      <string id="SkipIfProcessRunning">Skip update when application process is running</string>
+      <string id="SkipIfProcessRunning_Help">Defers installations and updates for packages whose mapped processes in ProcessMap are currently running.</string>
+
+      <string id="LogRetentionDays">Log Retention Period (Days)</string>
+      <string id="LogRetentionDays_Help">Number of days to retain log files before automatic cleanup (default: 30).</string>
+
+      <!-- Schedule & Notifications -->
+      <string id="SystemTaskTime">System Task Daily Run Time (HH:mm)</string>
+      <string id="SystemTaskTime_Help">24-hour time (e.g., 07:30) synchronized to the daily trigger of the System scheduled task.</string>
+
+      <string id="SystemTaskOnLogon">Run System Task at User Logon</string>
+      <string id="SystemTaskOnLogon_Help">Enables or disables the logon trigger on the System scheduled task.</string>
+
+      <string id="SystemTaskLogonDelayMinutes">System Task Logon Delay (Minutes)</string>
+      <string id="SystemTaskLogonDelayMinutes_Help">Delay in minutes after user logon before the System task starts (default: 10).</string>
+
+      <string id="SystemTaskCooldownMinutes">System Task Cooldown Period (Minutes)</string>
+      <string id="SystemTaskCooldownMinutes_Help">Minimum interval in minutes between consecutive System task runs to prevent duplicate executions.</string>
+
+      <string id="EnableUserNotifications">Enable User Toast Notifications</string>
+      <string id="EnableUserNotifications_Help">Displays toast notifications in user context when packages are installed, updated, or deferred due to running processes.</string>
+
+      <string id="NotifyOnDeferredProcesses">Notify on Deferred Running Applications</string>
+      <string id="NotifyOnDeferredProcesses_Help">Includes packages skipped because of running processes in user toast notifications.</string>
+
+      <!-- Package Lists & Overrides -->
+      <string id="Whitelist">Whitelist (Allowed Package IDs)</string>
+      <string id="Whitelist_Help">List of WinGet package IDs (e.g., 7zip.7zip) updated when UpdateMode is set to WhitelistOnly.</string>
+
+      <string id="Blacklist">Blacklist (Excluded Package IDs)</string>
+      <string id="Blacklist_Help">List of WinGet package IDs excluded from installations and updates.</string>
+
+      <string id="RequiredPackages">Required Packages (RequiredPackages)</string>
+      <string id="RequiredPackages_Help">Value name: WinGet Package ID. Value: Scope|InstallIfMissing|InstallerOverride|ShortcutPattern (e.g., System|true|ALLUSERS=1|*WordCraft*).</string>
+
+      <string id="InstallerOverrides">Installer Argument Overrides (InstallerOverrides)</string>
+      <string id="InstallerOverrides_Help">Value name: WinGet Package ID. Value: Additional silent installer arguments (e.g., ALLUSERS=1).</string>
+
+      <string id="ProcessMap">Process Mapping (ProcessMap)</string>
+      <string id="ProcessMap_Help">Value name: WinGet Package ID. Value: Comma- or semicolon-separated process names without .exe (e.g., Acrobat,AcroRd32).</string>
+
+      <!-- PostTasks -->
+      <string id="PostTask_CopyFile">PostTask: Copy File (CopyFile)</string>
+      <string id="PostTask_CopyFile_Help">Copies a file after a RequiredPackage is installed or updated. Value name: Package ID (or Package ID#1). Value: SourcePath|DestinationPath|Overwrite.</string>
+
+      <string id="PostTask_CopyDirectory">PostTask: Copy Directory (CopyDirectory)</string>
+      <string id="PostTask_CopyDirectory_Help">Recursively copies a directory after a RequiredPackage is installed or updated. Value name: Package ID (or Package ID#1). Value: SourcePath|DestinationPath|Overwrite.</string>
+
+      <string id="PostTask_DeleteFile">PostTask: Delete File (DeleteFile)</string>
+      <string id="PostTask_DeleteFile_Help">Deletes a single file after a RequiredPackage is installed or updated. Value name: Package ID (or Package ID#1). Value: Target file path (e.g., %ProgramData%\Vendor\temp.cfg or %APPDATA%\App\cache.dat).</string>
+
+      <string id="PostTask_DeleteDirectory">PostTask: Delete Directory (DeleteDirectory)</string>
+      <string id="PostTask_DeleteDirectory_Help">Recursively deletes a directory after a RequiredPackage is installed or updated (protected root and profile paths are blocked). Value name: Package ID (or Package ID#1). Value: Target directory path (e.g., %ProgramData%\Vendor\Cache or %APPDATA%\App\Temp).</string>
+
+      <string id="PostTask_SetRegistryValue">PostTask: Set Registry Value (SetRegistryValue)</string>
+      <string id="PostTask_SetRegistryValue_Help">Sets a registry value after a RequiredPackage is installed or updated. Value name: Package ID (or Package ID#1). Value: Hive|KeyPath|ValueName|Value|ValueType (ValueType: String, ExpandString, DWord, QWord, or MultiString with pipe-separated entries).</string>
+    </stringTable>
+
+    <presentationTable>
+      <presentation id="UpdateMode">
+        <dropdownList refId="UpdateModeEnum" defaultItem="0" noSort="true">Update Mode:</dropdownList>
+      </presentation>
+      <presentation id="TargetScope">
+        <dropdownList refId="TargetScopeEnum" defaultItem="0" noSort="true">Target Scope:</dropdownList>
+      </presentation>
+      <presentation id="LogRetentionDays">
+        <decimalTextBox refId="LogRetentionDaysVal" defaultValue="30" spinStep="1">Retention days:</decimalTextBox>
+      </presentation>
+      <presentation id="SystemTaskTime">
+        <textBox refId="SystemTaskTimeVal">
+          <label>Daily start time (HH:mm):</label>
+          <defaultValue>07:00</defaultValue>
+        </textBox>
+      </presentation>
+      <presentation id="SystemTaskLogonDelayMinutes">
+        <decimalTextBox refId="SystemTaskLogonDelayMinutesVal" defaultValue="10" spinStep="1">Logon delay (minutes):</decimalTextBox>
+      </presentation>
+      <presentation id="SystemTaskCooldownMinutes">
+        <decimalTextBox refId="SystemTaskCooldownMinutesVal" defaultValue="120" spinStep="5">Cooldown period (minutes):</decimalTextBox>
+      </presentation>
+      <presentation id="Whitelist">
+        <listBox refId="WhitelistList">Allowed WinGet Package IDs:</listBox>
+      </presentation>
+      <presentation id="Blacklist">
+        <listBox refId="BlacklistList">Excluded WinGet Package IDs:</listBox>
+      </presentation>
+      <presentation id="RequiredPackages">
+        <listBox refId="RequiredPackagesList">Required Packages (Value name: Package ID | Value: Scope|InstallIfMissing|Override|ShortcutPattern):</listBox>
+      </presentation>
+      <presentation id="InstallerOverrides">
+        <listBox refId="InstallerOverridesList">Overrides (Value name: Package ID | Value: Arguments):</listBox>
+      </presentation>
+      <presentation id="ProcessMap">
+        <listBox refId="ProcessMapList">Process Map (Value name: Package ID | Value: Process1,Process2):</listBox>
+      </presentation>
+      <presentation id="PostTask_CopyFile">
+        <listBox refId="CopyFileList">CopyFile (Value name: Package ID[#n] | Value: Source|Destination|Overwrite):</listBox>
+      </presentation>
+      <presentation id="PostTask_CopyDirectory">
+        <listBox refId="CopyDirectoryList">CopyDirectory (Value name: Package ID[#n] | Value: Source|Destination|Overwrite):</listBox>
+      </presentation>
+      <presentation id="PostTask_DeleteFile">
+        <listBox refId="DeleteFileList">DeleteFile (Value name: Package ID[#n] | Value: FilePath):</listBox>
+      </presentation>
+      <presentation id="PostTask_DeleteDirectory">
+        <listBox refId="DeleteDirectoryList">DeleteDirectory (Value name: Package ID[#n] | Value: DirectoryPath):</listBox>
+      </presentation>
+      <presentation id="PostTask_SetRegistryValue">
+        <listBox refId="SetRegistryValueList">SetRegistryValue (Value name: Package ID[#n] | Value: Hive|KeyPath|ValueName|Value|ValueType):</listBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

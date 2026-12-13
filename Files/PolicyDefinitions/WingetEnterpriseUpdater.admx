@@ -1,0 +1,236 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   revision="1.1"
+                   schemaVersion="1.0"
+                   xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="weu" namespace="Snowmountainer.Policies.WingetEnterpriseUpdater" />
+    <using prefix="snowmountainer" namespace="Snowmountainer.Policies.Root" />
+    <using prefix="windows" namespace="Microsoft.Policies.Windows" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <supportedOn>
+    <definitions>
+      <definition name="SUPPORTED_Windows10_0" displayName="$(string.SUPPORTED_Windows10_0)" />
+    </definitions>
+  </supportedOn>
+  <categories>
+    <category name="WingetEnterpriseUpdaterCat" displayName="$(string.WingetEnterpriseUpdaterCat)" explainText="$(string.WingetEnterpriseUpdaterCat_Help)">
+      <parentCategory ref="snowmountainer:SnowmountainerRoot" />
+    </category>
+    <category name="ScheduleNotifyCat" displayName="$(string.ScheduleNotifyCat)" explainText="$(string.ScheduleNotifyCat_Help)">
+      <parentCategory ref="WingetEnterpriseUpdaterCat" />
+    </category>
+    <category name="PackagesListsCat" displayName="$(string.PackagesListsCat)" explainText="$(string.PackagesListsCat_Help)">
+      <parentCategory ref="WingetEnterpriseUpdaterCat" />
+    </category>
+    <category name="PostTasksCat" displayName="$(string.PostTasksCat)" explainText="$(string.PostTasksCat_Help)">
+      <parentCategory ref="WingetEnterpriseUpdaterCat" />
+    </category>
+  </categories>
+  <policies>
+    <!-- General & Execution -->
+    <policy name="UpdateMode" class="Machine" displayName="$(string.UpdateMode)" explainText="$(string.UpdateMode_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater" presentation="$(presentation.UpdateMode)">
+      <parentCategory ref="WingetEnterpriseUpdaterCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <enum id="UpdateModeEnum" valueName="UpdateMode">
+          <item displayName="$(string.UpdateMode_AllExceptBlacklist)">
+            <value><string>AllExceptBlacklist</string></value>
+          </item>
+          <item displayName="$(string.UpdateMode_WhitelistOnly)">
+            <value><string>WhitelistOnly</string></value>
+          </item>
+          <item displayName="$(string.UpdateMode_Disabled)">
+            <value><string>Disabled</string></value>
+          </item>
+        </enum>
+      </elements>
+    </policy>
+
+    <policy name="TargetScope" class="Machine" displayName="$(string.TargetScope)" explainText="$(string.TargetScope_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater" presentation="$(presentation.TargetScope)">
+      <parentCategory ref="WingetEnterpriseUpdaterCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <enum id="TargetScopeEnum" valueName="TargetScope">
+          <item displayName="$(string.TargetScope_System)">
+            <value><string>System</string></value>
+          </item>
+          <item displayName="$(string.TargetScope_SystemOrUnknown)">
+            <value><string>SystemOrUnknown</string></value>
+          </item>
+          <item displayName="$(string.TargetScope_User)">
+            <value><string>User</string></value>
+          </item>
+          <item displayName="$(string.TargetScope_Any)">
+            <value><string>Any</string></value>
+          </item>
+        </enum>
+      </elements>
+    </policy>
+
+    <policy name="SkipIfProcessRunning" class="Machine" displayName="$(string.SkipIfProcessRunning)" explainText="$(string.SkipIfProcessRunning_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater" valueName="SkipIfProcessRunning">
+      <parentCategory ref="WingetEnterpriseUpdaterCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="LogRetentionDays" class="Machine" displayName="$(string.LogRetentionDays)" explainText="$(string.LogRetentionDays_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater" presentation="$(presentation.LogRetentionDays)">
+      <parentCategory ref="WingetEnterpriseUpdaterCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <decimal id="LogRetentionDaysVal" valueName="LogRetentionDays" minValue="1" maxValue="365" />
+      </elements>
+    </policy>
+
+    <!-- Schedule & Notifications -->
+    <policy name="SystemTaskTime" class="Machine" displayName="$(string.SystemTaskTime)" explainText="$(string.SystemTaskTime_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater" presentation="$(presentation.SystemTaskTime)">
+      <parentCategory ref="ScheduleNotifyCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <text id="SystemTaskTimeVal" valueName="SystemTaskTime" required="true" maxLength="5" />
+      </elements>
+    </policy>
+
+    <policy name="SystemTaskOnLogon" class="Machine" displayName="$(string.SystemTaskOnLogon)" explainText="$(string.SystemTaskOnLogon_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater" valueName="SystemTaskOnLogon">
+      <parentCategory ref="ScheduleNotifyCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="SystemTaskLogonDelayMinutes" class="Machine" displayName="$(string.SystemTaskLogonDelayMinutes)" explainText="$(string.SystemTaskLogonDelayMinutes_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater" presentation="$(presentation.SystemTaskLogonDelayMinutes)">
+      <parentCategory ref="ScheduleNotifyCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <decimal id="SystemTaskLogonDelayMinutesVal" valueName="SystemTaskLogonDelayMinutes" minValue="0" maxValue="1440" />
+      </elements>
+    </policy>
+
+    <policy name="SystemTaskCooldownMinutes" class="Machine" displayName="$(string.SystemTaskCooldownMinutes)" explainText="$(string.SystemTaskCooldownMinutes_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater" presentation="$(presentation.SystemTaskCooldownMinutes)">
+      <parentCategory ref="ScheduleNotifyCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <decimal id="SystemTaskCooldownMinutesVal" valueName="SystemTaskCooldownMinutes" minValue="0" maxValue="10080" />
+      </elements>
+    </policy>
+
+    <policy name="EnableUserNotifications" class="Machine" displayName="$(string.EnableUserNotifications)" explainText="$(string.EnableUserNotifications_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater" valueName="EnableUserNotifications">
+      <parentCategory ref="ScheduleNotifyCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="NotifyOnDeferredProcesses" class="Machine" displayName="$(string.NotifyOnDeferredProcesses)" explainText="$(string.NotifyOnDeferredProcesses_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater" valueName="NotifyOnDeferredProcesses">
+      <parentCategory ref="ScheduleNotifyCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <!-- Package Lists & Overrides -->
+    <policy name="Whitelist" class="Machine" displayName="$(string.Whitelist)" explainText="$(string.Whitelist_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\Whitelist" presentation="$(presentation.Whitelist)">
+      <parentCategory ref="PackagesListsCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <list id="WhitelistList" key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\Whitelist" additive="true" expandable="false" explicitValue="false" />
+      </elements>
+    </policy>
+
+    <policy name="Blacklist" class="Machine" displayName="$(string.Blacklist)" explainText="$(string.Blacklist_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\Blacklist" presentation="$(presentation.Blacklist)">
+      <parentCategory ref="PackagesListsCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <list id="BlacklistList" key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\Blacklist" additive="true" expandable="false" explicitValue="false" />
+      </elements>
+    </policy>
+
+    <policy name="RequiredPackages" class="Machine" displayName="$(string.RequiredPackages)" explainText="$(string.RequiredPackages_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\RequiredPackages" presentation="$(presentation.RequiredPackages)">
+      <parentCategory ref="PackagesListsCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <list id="RequiredPackagesList" key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\RequiredPackages" additive="true" expandable="false" explicitValue="true" />
+      </elements>
+    </policy>
+
+    <policy name="InstallerOverrides" class="Machine" displayName="$(string.InstallerOverrides)" explainText="$(string.InstallerOverrides_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\InstallerOverrides" presentation="$(presentation.InstallerOverrides)">
+      <parentCategory ref="PackagesListsCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <list id="InstallerOverridesList" key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\InstallerOverrides" additive="true" expandable="false" explicitValue="true" />
+      </elements>
+    </policy>
+
+    <policy name="ProcessMap" class="Machine" displayName="$(string.ProcessMap)" explainText="$(string.ProcessMap_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\ProcessMap" presentation="$(presentation.ProcessMap)">
+      <parentCategory ref="PackagesListsCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <list id="ProcessMapList" key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\ProcessMap" additive="true" expandable="false" explicitValue="true" />
+      </elements>
+    </policy>
+
+    <!-- PostTasks -->
+    <policy name="PostTask_CopyFile" class="Machine" displayName="$(string.PostTask_CopyFile)" explainText="$(string.PostTask_CopyFile_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\PostTasks\CopyFile" presentation="$(presentation.PostTask_CopyFile)">
+      <parentCategory ref="PostTasksCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <list id="CopyFileList" key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\PostTasks\CopyFile" additive="true" expandable="false" explicitValue="true" />
+      </elements>
+    </policy>
+
+    <policy name="PostTask_CopyDirectory" class="Machine" displayName="$(string.PostTask_CopyDirectory)" explainText="$(string.PostTask_CopyDirectory_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\PostTasks\CopyDirectory" presentation="$(presentation.PostTask_CopyDirectory)">
+      <parentCategory ref="PostTasksCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <list id="CopyDirectoryList" key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\PostTasks\CopyDirectory" additive="true" expandable="false" explicitValue="true" />
+      </elements>
+    </policy>
+
+    <policy name="PostTask_DeleteFile" class="Machine" displayName="$(string.PostTask_DeleteFile)" explainText="$(string.PostTask_DeleteFile_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\PostTasks\DeleteFile" presentation="$(presentation.PostTask_DeleteFile)">
+      <parentCategory ref="PostTasksCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <list id="DeleteFileList" key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\PostTasks\DeleteFile" additive="true" expandable="false" explicitValue="true" />
+      </elements>
+    </policy>
+
+    <policy name="PostTask_DeleteDirectory" class="Machine" displayName="$(string.PostTask_DeleteDirectory)" explainText="$(string.PostTask_DeleteDirectory_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\PostTasks\DeleteDirectory" presentation="$(presentation.PostTask_DeleteDirectory)">
+      <parentCategory ref="PostTasksCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <list id="DeleteDirectoryList" key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\PostTasks\DeleteDirectory" additive="true" expandable="false" explicitValue="true" />
+      </elements>
+    </policy>
+
+    <policy name="PostTask_SetRegistryValue" class="Machine" displayName="$(string.PostTask_SetRegistryValue)" explainText="$(string.PostTask_SetRegistryValue_Help)"
+            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\PostTasks\SetRegistryValue" presentation="$(presentation.PostTask_SetRegistryValue)">
+      <parentCategory ref="PostTasksCat" />
+      <supportedOn ref="SUPPORTED_Windows10_0" />
+      <elements>
+        <list id="SetRegistryValueList" key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater\PostTasks\SetRegistryValue" additive="true" expandable="false" explicitValue="true" />
+      </elements>
+    </policy>
+  </policies>
+</policyDefinitions>
