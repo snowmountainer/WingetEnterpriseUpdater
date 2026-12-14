@@ -10,8 +10,7 @@ pending-system.json
 Notifications/
 
 # Production / local configurations and license keys
-Config/settings.json
-Specifications/
+Files/Config/settings.json
 *Key.txt
 *.lic
 *.pfx
