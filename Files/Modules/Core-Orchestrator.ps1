@@ -1,4 +1,4 @@
-<#
+ï»¿<#
 .SYNOPSIS
     Core Orchestrator for Snowmountainer Winget Enterprise Updater (PowerShell 5.1).
 
@@ -58,7 +58,13 @@ $SystemTaskName = 'Snowmountainer-WingetEnterpriseUpdater-System'
 $ModulesRoot    = $PSScriptRoot
 $WorkerScript   = Join-Path -Path $ModulesRoot -ChildPath 'Invoke-WinGetWorker.ps1'
 
-foreach ($dir in @($ProgramDataRoot, (Split-Path -Path $ConfigPath -Parent), $LogDir)) {
+# ProgramData folders are only created by SYSTEM: a user run must never become owner of them.
+$requiredDirs = @($LogDir)
+if ($IsSystemAccount) {
+    $requiredDirs = @($ProgramDataRoot, (Split-Path -Path $ConfigPath -Parent), $LogDir)
+}
+
+foreach ($dir in $requiredDirs) {
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -Path $dir -ItemType Directory -Force | Out-Null
     }
@@ -177,6 +183,20 @@ function Get-NormalizedTaskTime {
     return ('{0:D2}:{1:D2}' -f $hour, $minute)
 }
 
+function Test-TrustedFileOwner {
+    [CmdletBinding()]
+    [OutputType([System.Boolean])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.String]$Path
+    )
+
+    # SYSTEM and BUILTIN\Administrators (SIDs are independent of the OS language)
+    $trustedSids = @('S-1-5-18', 'S-1-5-32-544')
+    $ownerSid = (Get-Acl -LiteralPath $Path).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    return ($trustedSids -contains $ownerSid)
+}
+
 function Get-MergedConfiguration {
     [CmdletBinding()]
     param()
@@ -199,10 +219,18 @@ function Get-MergedConfiguration {
         ProcessMap                  = @{}
     }
 
-    # 1. Load JSON configuration
-    if (Test-Path -LiteralPath $ConfigPath) {
+    # 1. Load JSON configuration (fail closed: an existing but unusable file aborts the run)
+    $hasJsonConfig = Test-Path -LiteralPath $ConfigPath
+    if ($hasJsonConfig) {
+        if (-not (Test-TrustedFileOwner -Path $ConfigPath)) {
+            throw "Untrusted owner of '$ConfigPath' (expected SYSTEM or Administrators) - aborting run."
+        }
+
         try {
             $jsonObj = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -eq $jsonObj -or $jsonObj.GetType().Name -ne 'PSCustomObject') {
+                throw 'File is empty or does not contain a JSON object.'
+            }
             if ($null -ne $jsonObj.UpdateMode)                  { $config.UpdateMode                  = [string]$jsonObj.UpdateMode }
             if ($null -ne $jsonObj.TargetScope)                 { $config.TargetScope                 = [string]$jsonObj.TargetScope }
             if ($null -ne $jsonObj.SkipIfProcessRunning)        { $config.SkipIfProcessRunning        = [bool]$jsonObj.SkipIfProcessRunning }
@@ -272,11 +300,16 @@ function Get-MergedConfiguration {
             }
         }
         catch {
-            Write-OrchestratorLog -Message "Failed to read '$ConfigPath': $_ – falling back to defaults." -Level 'ERROR'
+            throw "Failed to read '$ConfigPath': $($_.Exception.Message) - aborting run."
         }
     }
     else {
-        Write-OrchestratorLog -Message "No settings.json found at '$ConfigPath' – using fallback defaults." -Level 'WARN'
+        Write-OrchestratorLog -Message "No settings.json found at '$ConfigPath'." -Level 'WARN'
+    }
+
+    # Without any explicit configuration the defaults would update every package
+    if (-not $hasJsonConfig -and -not (Test-Path -LiteralPath $PolicyRegPath)) {
+        throw "No configuration found (neither '$ConfigPath' nor policy '$PolicyRegPath') - aborting run."
     }
 
     # 2. Intune / GPO registry policies (HKLM\SOFTWARE\Policies\...) take precedence
@@ -549,6 +582,12 @@ function Get-MergedConfiguration {
         $config.TargetScope = $OverrideScope
     }
 
+    # Any unknown mode would otherwise behave like AllExceptBlacklist
+    $validModes = @('AllExceptBlacklist', 'WhitelistOnly', 'Disabled')
+    if ($validModes -notcontains $config.UpdateMode) {
+        throw "Invalid UpdateMode '$($config.UpdateMode)' (allowed: $($validModes -join ', ')) - aborting run."
+    }
+
     return [PSCustomObject]$config
 }
 
@@ -615,7 +654,7 @@ function Sync-SystemScheduledTaskTriggers {
     try {
         $existingTask = Get-ScheduledTask -TaskName $SystemTaskName -ErrorAction SilentlyContinue
         if (-not $existingTask) {
-            Write-OrchestratorLog -Message "Scheduled task '$SystemTaskName' not found – skipping trigger sync." -Level 'DEBUG'
+            Write-OrchestratorLog -Message "Scheduled task '$SystemTaskName' not found - skipping trigger sync." -Level 'DEBUG'
             return
         }
 
@@ -692,7 +731,7 @@ function Test-SystemTaskCooldownActive {
         $elapsedMinutes = ([datetime]::UtcNow - $lastRunUtc).TotalMinutes
 
         if ($elapsedMinutes -lt $CooldownMinutes) {
-            Write-OrchestratorLog -Message ("System task cooldown active: last run completed {0:N1} min ago (Cooldown={1} min) – skipping duplicate run." -f $elapsedMinutes, $CooldownMinutes)
+            Write-OrchestratorLog -Message ("System task cooldown active: last run completed {0:N1} min ago (Cooldown={1} min) - skipping duplicate run." -f $elapsedMinutes, $CooldownMinutes)
             return $true
         }
     }
@@ -820,7 +859,7 @@ function Save-SystemNotificationQueue {
 
     $hasActionableEvents = ($instArr.Count -gt 0) -or ($updArr.Count -gt 0) -or ($defArr.Count -gt 0)
     if (-not $hasActionableEvents) {
-        Write-OrchestratorLog -Message "No install, update, or deferred-process events in System run – skipping notification queue."
+        Write-OrchestratorLog -Message "No install, update, or deferred-process events in System run - skipping notification queue."
         return
     }
 
@@ -1035,7 +1074,7 @@ function Invoke-UserNotificationDispatch {
         if ($null -ne $pendingSys) {
             Save-UserNotificationState -SystemRunId ([string]$pendingSys.RunId)
         }
-        Write-OrchestratorLog -Message "No install, update, or reportable deferred-process events – suppressing toast notification."
+        Write-OrchestratorLog -Message "No install, update, or reportable deferred-process events - suppressing toast notification."
         return
     }
 
@@ -1090,7 +1129,7 @@ try {
     }
 
     if ($cfg.UpdateMode -eq 'Disabled') {
-        Write-OrchestratorLog -Message 'UpdateMode is set to Disabled – exiting run.'
+        Write-OrchestratorLog -Message 'UpdateMode is set to Disabled - exiting run.'
         Invoke-LogRetentionCleanup -RetentionDays $cfg.LogRetentionDays
         exit 0
     }
@@ -1169,7 +1208,7 @@ try {
                         Invoke-RequiredPackagePostTasks -PackageId $reqId -PostTasks $taskList
                     }
                     else {
-                        Write-OrchestratorLog -Message "Skipping $($taskList.Count) PostTask(s) for '$reqId' (Action: $($reqResult.Action) – no install or update performed)."
+                        Write-OrchestratorLog -Message "Skipping $($taskList.Count) PostTask(s) for '$reqId' (Action: $($reqResult.Action) - no install or update performed)."
                     }
                 }
             }
