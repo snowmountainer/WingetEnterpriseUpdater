@@ -1,0 +1,74 @@
+Folder PATH listing for volume OSDisk
+Volume serial number is DA0A-259B
+C:.
+¦   .gitnore
+¦   Invoke-AppDeployToolkit.ps1
+¦   LICENSE
+¦   README.md
+¦   RepositoryStructure
+¦   
++---Assets
+¦       Snowmountainer-WingetEnterpriseUpdater-Logo-512x512.png
+¦       Snowmountainer-WingetEnterpriseUpdater-Logo.svg
+¦       
++---Files
+¦   +---Config
+¦   ¦       settings.example.json
+¦   ¦       settings.json
+¦   ¦       
+¦   +---Logs
+¦   ¦       .gitkeep
+¦   ¦       
+¦   +---Modules
+¦   ¦       Core-Orchestrator.ps1
+¦   ¦       Invoke-WinGetWorker.ps1
+¦   ¦       
+¦   +---PolicyDefinitions
+¦   ¦   ¦   Snowmountainer.admx
+¦   ¦   ¦   WingetEnterpriseUpdater.admx
+¦   ¦   ¦   
+¦   ¦   +---de-DE
+¦   ¦   ¦       Snowmountainer.adml
+¦   ¦   ¦       WingetEnterpriseUpdater.adml
+¦   ¦   ¦       
+¦   ¦   +---en-US
+¦   ¦           Snowmountainer.adml
+¦   ¦           WingetEnterpriseUpdater.adml
+¦   ¦           
+¦   +---PSRun
+¦   ¦       .gitkeep
+¦   ¦       PSRun.exe
+¦   ¦       
+¦   +---Specifications
+¦       ¦   .gitkeep
+¦       ¦   
+¦       +---ArtCraft.DeckCraft
+¦       ¦   +---Roaming
+¦       ¦       +---DeckCraft
+¦       ¦               prefs.json
+¦       ¦               
+¦       +---ArtCraft.GridCraft
+¦       ¦   +---Roaming
+¦       ¦       +---GridCraft
+¦       ¦               ui.json
+¦       ¦               
+¦       +---ArtCraft.PdfCraft
+¦       ¦   +---Roaming
+¦       ¦       +---PdfCraft
+¦       ¦               config.toml
+¦       ¦               
+¦       +---ArtCraft.WordCraft
+¦       ¦   +---Roaming
+¦       ¦       +---WordCraft
+¦       ¦               config.toml
+¦       ¦               
+¦       +---ScooterSoftware.BeyondCompare.5
+¦               BC5Key.txt
+¦               
++---SupportFiles
+    ¦   Icon.png
+    ¦   
+    +---Microsoft.WinGet.Client
+        ¦   .gitkeep
+        ¦   
+        +---1.29.380
