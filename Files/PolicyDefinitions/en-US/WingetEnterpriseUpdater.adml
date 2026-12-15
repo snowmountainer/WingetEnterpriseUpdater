@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
                            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                           revision="1.1"
+                           revision="1.2"
                            schemaVersion="1.0"
                            xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <displayName>Winget Enterprise Updater</displayName>
@@ -28,13 +28,6 @@
       <string id="UpdateMode_AllExceptBlacklist">AllExceptBlacklist (All except blacklist)</string>
       <string id="UpdateMode_WhitelistOnly">WhitelistOnly (Whitelist only)</string>
       <string id="UpdateMode_Disabled">Disabled</string>
-
-      <string id="TargetScope">Target Scope (TargetScope)</string>
-      <string id="TargetScope_Help">Sets the default installation scope for WinGet operations.</string>
-      <string id="TargetScope_System">System (Machine-wide)</string>
-      <string id="TargetScope_SystemOrUnknown">SystemOrUnknown (Machine-wide or unknown)</string>
-      <string id="TargetScope_User">User (User context)</string>
-      <string id="TargetScope_Any">Any</string>
 
       <string id="SkipIfProcessRunning">Skip update when application process is running</string>
       <string id="SkipIfProcessRunning_Help">Defers installations and updates for packages whose mapped processes in ProcessMap are currently running.</string>
@@ -97,9 +90,6 @@
     <presentationTable>
       <presentation id="UpdateMode">
         <dropdownList refId="UpdateModeEnum" defaultItem="0" noSort="true">Update Mode:</dropdownList>
-      </presentation>
-      <presentation id="TargetScope">
-        <dropdownList refId="TargetScopeEnum" defaultItem="0" noSort="true">Target Scope:</dropdownList>
       </presentation>
       <presentation id="LogRetentionDays">
         <decimalTextBox refId="LogRetentionDaysVal" defaultValue="30" spinStep="1">Retention days:</decimalTextBox>

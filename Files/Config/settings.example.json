@@ -1,6 +1,5 @@
 {
   "UpdateMode": "AllExceptBlacklist",
-  "TargetScope": "System",
   "SkipIfProcessRunning": true,
   "LogRetentionDays": 7,
   "SystemTaskTime": "07:30",

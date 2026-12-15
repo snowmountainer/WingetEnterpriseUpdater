@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                   revision="1.1"
+                   revision="1.2"
                    schemaVersion="1.0"
                    xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <policyNamespaces>
@@ -45,28 +45,6 @@
           </item>
           <item displayName="$(string.UpdateMode_Disabled)">
             <value><string>Disabled</string></value>
-          </item>
-        </enum>
-      </elements>
-    </policy>
-
-    <policy name="TargetScope" class="Machine" displayName="$(string.TargetScope)" explainText="$(string.TargetScope_Help)"
-            key="SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater" presentation="$(presentation.TargetScope)">
-      <parentCategory ref="WingetEnterpriseUpdaterCat" />
-      <supportedOn ref="SUPPORTED_Windows10_0" />
-      <elements>
-        <enum id="TargetScopeEnum" valueName="TargetScope">
-          <item displayName="$(string.TargetScope_System)">
-            <value><string>System</string></value>
-          </item>
-          <item displayName="$(string.TargetScope_SystemOrUnknown)">
-            <value><string>SystemOrUnknown</string></value>
-          </item>
-          <item displayName="$(string.TargetScope_User)">
-            <value><string>User</string></value>
-          </item>
-          <item displayName="$(string.TargetScope_Any)">
-            <value><string>Any</string></value>
           </item>
         </enum>
       </elements>

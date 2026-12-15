@@ -13,7 +13,8 @@
     Never writes data under C:\Program Files.
 
 .PARAMETER OverrideScope
-    Optional execution scope override ('System', 'SystemOrUnknown', 'User', 'Any').
+    Execution scope of this run ('System', 'SystemOrUnknown', 'User', 'Any'). Set by the scheduled
+    tasks. Without it: 'System' for the SYSTEM account, otherwise 'User'.
 #>
 
 #Requires -Version 5.1
@@ -39,6 +40,7 @@ $ConfigPath      = Join-Path -Path $ProgramDataRoot -ChildPath 'Config\settings.
 $PolicyRegPath   = "HKLM:\SOFTWARE\Policies\$AppVendor\$AppFolderName"
 $IsSystemAccount = ([System.Security.Principal.WindowsIdentity]::GetCurrent().IsSystem)
 $UseUserLogRoot  = (-not $IsSystemAccount) -or ($OverrideScope -eq 'User')
+$RunScope        = if ($OverrideScope) { $OverrideScope } elseif ($IsSystemAccount) { 'System' } else { 'User' }
 
 $LogBaseRoot = if ($UseUserLogRoot) {
     Join-Path -Path $env:LocalAppData -ChildPath "$AppVendor\$AppFolderName"
@@ -197,13 +199,41 @@ function Test-TrustedFileOwner {
     return ($trustedSids -contains $ownerSid)
 }
 
+function ConvertTo-ConfigBoolean {
+    [CmdletBinding()]
+    [OutputType([System.Boolean])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowNull()]
+        [AllowEmptyString()]
+        [System.Object]$Value,
+
+        # Returned for unusable values: callers pass the harmless choice
+        [Parameter(Mandatory = $true)]
+        [System.Boolean]$Fallback,
+
+        [Parameter(Mandatory = $true)]
+        [System.String]$Name
+    )
+
+    $text = ([string]$Value).Trim()
+    if ($text -in @('true', '1')) {
+        return $true
+    }
+    if ($text -in @('false', '0')) {
+        return $false
+    }
+
+    Write-OrchestratorLog -Message "Invalid boolean '$text' for '$Name' (use true, false, 1 or 0) - using $Fallback." -Level 'WARN'
+    return $Fallback
+}
+
 function Get-MergedConfiguration {
     [CmdletBinding()]
     param()
 
     $config = [ordered]@{
         UpdateMode                  = 'AllExceptBlacklist'
-        TargetScope                 = 'System'
         SkipIfProcessRunning        = $true
         LogRetentionDays            = 30
         SystemTaskTime              = '07:00'
@@ -232,15 +262,17 @@ function Get-MergedConfiguration {
                 throw 'File is empty or does not contain a JSON object.'
             }
             if ($null -ne $jsonObj.UpdateMode)                  { $config.UpdateMode                  = [string]$jsonObj.UpdateMode }
-            if ($null -ne $jsonObj.TargetScope)                 { $config.TargetScope                 = [string]$jsonObj.TargetScope }
-            if ($null -ne $jsonObj.SkipIfProcessRunning)        { $config.SkipIfProcessRunning        = [bool]$jsonObj.SkipIfProcessRunning }
+            if ($null -ne $jsonObj.TargetScope) {
+                Write-OrchestratorLog -Message "'TargetScope' in settings.json is no longer supported and ignored." -Level 'WARN'
+            }
+            if ($null -ne $jsonObj.SkipIfProcessRunning)        { $config.SkipIfProcessRunning = ConvertTo-ConfigBoolean -Value $jsonObj.SkipIfProcessRunning -Fallback $config.SkipIfProcessRunning -Name 'SkipIfProcessRunning' }
             if ($null -ne $jsonObj.LogRetentionDays)            { $config.LogRetentionDays            = [int]$jsonObj.LogRetentionDays }
             if ($null -ne $jsonObj.SystemTaskTime)              { $config.SystemTaskTime              = Get-NormalizedTaskTime -RawTime ([string]$jsonObj.SystemTaskTime) -DefaultTime $config.SystemTaskTime }
-            if ($null -ne $jsonObj.SystemTaskOnLogon)           { $config.SystemTaskOnLogon           = [bool]$jsonObj.SystemTaskOnLogon }
+            if ($null -ne $jsonObj.SystemTaskOnLogon)           { $config.SystemTaskOnLogon = ConvertTo-ConfigBoolean -Value $jsonObj.SystemTaskOnLogon -Fallback $config.SystemTaskOnLogon -Name 'SystemTaskOnLogon' }
             if ($null -ne $jsonObj.SystemTaskLogonDelayMinutes) { $config.SystemTaskLogonDelayMinutes = [Math]::Max(0, [int]$jsonObj.SystemTaskLogonDelayMinutes) }
             if ($null -ne $jsonObj.SystemTaskCooldownMinutes)   { $config.SystemTaskCooldownMinutes   = [Math]::Max(0, [int]$jsonObj.SystemTaskCooldownMinutes) }
-            if ($null -ne $jsonObj.EnableUserNotifications)     { $config.EnableUserNotifications     = [bool]$jsonObj.EnableUserNotifications }
-            if ($null -ne $jsonObj.NotifyOnDeferredProcesses)   { $config.NotifyOnDeferredProcesses   = [bool]$jsonObj.NotifyOnDeferredProcesses }
+            if ($null -ne $jsonObj.EnableUserNotifications)     { $config.EnableUserNotifications = ConvertTo-ConfigBoolean -Value $jsonObj.EnableUserNotifications -Fallback $config.EnableUserNotifications -Name 'EnableUserNotifications' }
+            if ($null -ne $jsonObj.NotifyOnDeferredProcesses)   { $config.NotifyOnDeferredProcesses = ConvertTo-ConfigBoolean -Value $jsonObj.NotifyOnDeferredProcesses -Fallback $config.NotifyOnDeferredProcesses -Name 'NotifyOnDeferredProcesses' }
             if ($null -ne $jsonObj.Whitelist)                   { $config.Whitelist                   = @($jsonObj.Whitelist | ForEach-Object { [string]$_ }) }
             if ($null -ne $jsonObj.Blacklist)                   { $config.Blacklist                   = @($jsonObj.Blacklist | ForEach-Object { [string]$_ }) }
 
@@ -261,7 +293,7 @@ function Get-MergedConfiguration {
                         $fallbackOvr = if ($config.InstallerOverrides.ContainsKey($pkgId)) { $config.InstallerOverrides[$pkgId] } else { $null }
                         [PSCustomObject]@{
                             Id                = $pkgId
-                            Scope             = $config.TargetScope
+                            Scope             = 'System'
                             InstallIfMissing  = $true
                             InstallerOverride = $fallbackOvr
                             PostTasks         = @()
@@ -281,8 +313,8 @@ function Get-MergedConfiguration {
 
                         [PSCustomObject]@{
                             Id                = $pkgId
-                            Scope             = if (-not [string]::IsNullOrWhiteSpace([string]$entry.Scope)) { [string]$entry.Scope } else { $config.TargetScope }
-                            InstallIfMissing  = if ($null -ne $entry.InstallIfMissing) { [bool]$entry.InstallIfMissing } else { $true }
+                            Scope             = if (-not [string]::IsNullOrWhiteSpace([string]$entry.Scope)) { [string]$entry.Scope } else { 'System' }
+                            InstallIfMissing  = if ($null -ne $entry.InstallIfMissing) { ConvertTo-ConfigBoolean -Value $entry.InstallIfMissing -Fallback $false -Name "InstallIfMissing ($pkgId)" } else { $true }
                             InstallerOverride = $pkgOvr
                             PostTasks         = if ($null -ne $entry.PostTasks) { @($entry.PostTasks) } else { @() }
                         }
@@ -321,14 +353,13 @@ function Get-MergedConfiguration {
                 $config.UpdateMode = [string]$valUpdateMode
             }
 
-            $valTargetScope = $polItem.GetValue('TargetScope', $null)
-            if ($null -ne $valTargetScope -and (-not [string]::IsNullOrWhiteSpace([string]$valTargetScope))) {
-                $config.TargetScope = [string]$valTargetScope
+            if ($null -ne $polItem.GetValue('TargetScope', $null)) {
+                Write-OrchestratorLog -Message "Policy value 'TargetScope' is no longer supported and ignored." -Level 'WARN'
             }
 
             $valSkipProc = $polItem.GetValue('SkipIfProcessRunning', $null)
             if ($null -ne $valSkipProc) {
-                $config.SkipIfProcessRunning = ([int]$valSkipProc -ne 0)
+                $config.SkipIfProcessRunning = ConvertTo-ConfigBoolean -Value $valSkipProc -Fallback $config.SkipIfProcessRunning -Name 'SkipIfProcessRunning'
             }
 
             $valRetention = $polItem.GetValue('LogRetentionDays', $null)
@@ -343,7 +374,7 @@ function Get-MergedConfiguration {
 
             $valOnLogon = $polItem.GetValue('SystemTaskOnLogon', $null)
             if ($null -ne $valOnLogon) {
-                $config.SystemTaskOnLogon = ([int]$valOnLogon -ne 0)
+                $config.SystemTaskOnLogon = ConvertTo-ConfigBoolean -Value $valOnLogon -Fallback $config.SystemTaskOnLogon -Name 'SystemTaskOnLogon'
             }
 
             $valLogonDelay = $polItem.GetValue('SystemTaskLogonDelayMinutes', $null)
@@ -358,12 +389,12 @@ function Get-MergedConfiguration {
 
             $valEnableNotify = $polItem.GetValue('EnableUserNotifications', $null)
             if ($null -ne $valEnableNotify) {
-                $config.EnableUserNotifications = ([int]$valEnableNotify -ne 0)
+                $config.EnableUserNotifications = ConvertTo-ConfigBoolean -Value $valEnableNotify -Fallback $config.EnableUserNotifications -Name 'EnableUserNotifications'
             }
 
             $valNotifyDeferred = $polItem.GetValue('NotifyOnDeferredProcesses', $null)
             if ($null -ne $valNotifyDeferred) {
-                $config.NotifyOnDeferredProcesses = ([int]$valNotifyDeferred -ne 0)
+                $config.NotifyOnDeferredProcesses = ConvertTo-ConfigBoolean -Value $valNotifyDeferred -Fallback $config.NotifyOnDeferredProcesses -Name 'NotifyOnDeferredProcesses'
             }
         }
 
@@ -411,8 +442,8 @@ function Get-MergedConfiguration {
                     $rawSpec = [string]$rpItem.GetValue($pkgId)
                     $parts   = @($rawSpec -split '\|')
 
-                    $pScope    = if ($parts.Count -ge 1 -and (-not [string]::IsNullOrWhiteSpace($parts[0]))) { $parts[0].Trim() } else { $config.TargetScope }
-                    $pInstall  = if ($parts.Count -ge 2 -and (-not [string]::IsNullOrWhiteSpace($parts[1]))) { [System.Convert]::ToBoolean($parts[1].Trim()) } else { $true }
+                    $pScope    = if ($parts.Count -ge 1 -and (-not [string]::IsNullOrWhiteSpace($parts[0]))) { $parts[0].Trim() } else { 'System' }
+                    $pInstall  = if ($parts.Count -ge 2 -and (-not [string]::IsNullOrWhiteSpace($parts[1]))) { ConvertTo-ConfigBoolean -Value $parts[1] -Fallback $false -Name "InstallIfMissing ($pkgId)" } else { $true }
                     $pOverride = if ($parts.Count -ge 3 -and (-not [string]::IsNullOrWhiteSpace($parts[2]))) { $parts[2].Trim() } elseif ($config.InstallerOverrides.ContainsKey($pkgId)) { $config.InstallerOverrides[$pkgId] } else { $null }
                     $pPattern  = if ($parts.Count -ge 4 -and (-not [string]::IsNullOrWhiteSpace($parts[3]))) { $parts[3].Trim() } else { $null }
 
@@ -459,7 +490,7 @@ function Get-MergedConfiguration {
                         $pkgId = ($entryName -split '#')[0].Trim()
                         $parts = @(([string]$cfItem.GetValue($entryName)) -split '\|')
                         if (-not [string]::IsNullOrWhiteSpace($pkgId) -and $parts.Count -ge 2) {
-                            $ov = if ($parts.Count -ge 3 -and (-not [string]::IsNullOrWhiteSpace($parts[2]))) { [System.Convert]::ToBoolean($parts[2].Trim()) } else { $true }
+                            $ov = if ($parts.Count -ge 3 -and (-not [string]::IsNullOrWhiteSpace($parts[2]))) { ConvertTo-ConfigBoolean -Value $parts[2] -Fallback $false -Name "Overwrite ($pkgId)" } else { $true }
                             & $addParsedPolicyTask $pkgId ([PSCustomObject]@{
                                 Type            = 'CopyFile'
                                 SourcePath      = $parts[0].Trim()
@@ -479,7 +510,7 @@ function Get-MergedConfiguration {
                         $pkgId = ($entryName -split '#')[0].Trim()
                         $parts = @(([string]$cdItem.GetValue($entryName)) -split '\|')
                         if (-not [string]::IsNullOrWhiteSpace($pkgId) -and $parts.Count -ge 2) {
-                            $ov = if ($parts.Count -ge 3 -and (-not [string]::IsNullOrWhiteSpace($parts[2]))) { [System.Convert]::ToBoolean($parts[2].Trim()) } else { $true }
+                            $ov = if ($parts.Count -ge 3 -and (-not [string]::IsNullOrWhiteSpace($parts[2]))) { ConvertTo-ConfigBoolean -Value $parts[2] -Fallback $false -Name "Overwrite ($pkgId)" } else { $true }
                             & $addParsedPolicyTask $pkgId ([PSCustomObject]@{
                                 Type            = 'CopyDirectory'
                                 SourcePath      = $parts[0].Trim()
@@ -576,10 +607,6 @@ function Get-MergedConfiguration {
                 }
             }
         }
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($OverrideScope)) {
-        $config.TargetScope = $OverrideScope
     }
 
     # Any unknown mode would otherwise behave like AllExceptBlacklist
@@ -1122,7 +1149,7 @@ try {
     }
 
     $cfg = Get-MergedConfiguration
-    Write-OrchestratorLog -Message "Active configuration: UpdateMode=$($cfg.UpdateMode), TargetScope=$($cfg.TargetScope), SkipIfProcessRunning=$($cfg.SkipIfProcessRunning), LogRetentionDays=$($cfg.LogRetentionDays), SystemTaskTime=$($cfg.SystemTaskTime), SystemTaskOnLogon=$($cfg.SystemTaskOnLogon), SystemTaskLogonDelayMinutes=$($cfg.SystemTaskLogonDelayMinutes), SystemTaskCooldownMinutes=$($cfg.SystemTaskCooldownMinutes), EnableUserNotifications=$($cfg.EnableUserNotifications), NotifyOnDeferredProcesses=$($cfg.NotifyOnDeferredProcesses), RequiredPackages=$($cfg.RequiredPackages.Count), InstallerOverrides=$($cfg.InstallerOverrides.Count)"
+    Write-OrchestratorLog -Message "Active configuration: UpdateMode=$($cfg.UpdateMode), RunScope=$RunScope, SkipIfProcessRunning=$($cfg.SkipIfProcessRunning), LogRetentionDays=$($cfg.LogRetentionDays), SystemTaskTime=$($cfg.SystemTaskTime), SystemTaskOnLogon=$($cfg.SystemTaskOnLogon), SystemTaskLogonDelayMinutes=$($cfg.SystemTaskLogonDelayMinutes), SystemTaskCooldownMinutes=$($cfg.SystemTaskCooldownMinutes), EnableUserNotifications=$($cfg.EnableUserNotifications), NotifyOnDeferredProcesses=$($cfg.NotifyOnDeferredProcesses), RequiredPackages=$($cfg.RequiredPackages.Count), InstallerOverrides=$($cfg.InstallerOverrides.Count)"
 
     if ($IsSystemAccount) {
         Sync-SystemScheduledTaskTriggers -TaskTime $cfg.SystemTaskTime -OnLogon $cfg.SystemTaskOnLogon -LogonDelayMinutes $cfg.SystemTaskLogonDelayMinutes
@@ -1140,7 +1167,7 @@ try {
     }
 
     # Dot-source worker functions using the orchestrator log file
-    . $WorkerScript -Scope $cfg.TargetScope -LogFilePath $LogFilePath
+    . $WorkerScript -Scope $RunScope -LogFilePath $LogFilePath
 
     $updatedCount   = 0
     $installedCount = 0
@@ -1160,6 +1187,15 @@ try {
 
         foreach ($req in $cfg.RequiredPackages) {
             $reqId = $req.Id
+
+            # User packages belong to the user run. Not marked as handled: Phase 2 still
+            # updates a machine-wide copy of the same package.
+            if ($RunScope -in @('System', 'SystemOrUnknown') -and $req.Scope -eq 'User') {
+                Write-OrchestratorLog -Message "Skipping required package '$reqId' in System run (Scope=User)."
+                $skippedCount++
+                continue
+            }
+
             $null = $handledIds.Add($reqId)
 
             if ($cfg.Blacklist -contains $reqId) {
@@ -1181,7 +1217,7 @@ try {
 
             $reqResult = Invoke-WinGetPackageInstallOrUpgrade `
                 -Id $reqId `
-                -TargetScope $cfg.TargetScope `
+                -TargetScope $RunScope `
                 -PackageScope $req.Scope `
                 -AllowInstall $req.InstallIfMissing `
                 -InstallerOverride $req.InstallerOverride
@@ -1202,7 +1238,7 @@ try {
 
                 $taskList = @($req.PostTasks)
                 if ($taskList.Count -gt 0) {
-                    $runPostTasksInUserAlreadyUpToDate = ((-not $IsSystemAccount) -or ($cfg.TargetScope -eq 'User')) -and ($reqResult.Action -eq 'AlreadyUpToDate')
+                    $runPostTasksInUserAlreadyUpToDate = ((-not $IsSystemAccount) -or ($RunScope -eq 'User')) -and ($reqResult.Action -eq 'AlreadyUpToDate')
                     if (($reqResult.Action -in @('Installed', 'Updated')) -or $runPostTasksInUserAlreadyUpToDate) {
                         Write-OrchestratorLog -Message "Running $($taskList.Count) PostTask(s) for '$reqId' (Action: $($reqResult.Action))..."
                         Invoke-RequiredPackagePostTasks -PackageId $reqId -PostTasks $taskList
@@ -1221,7 +1257,7 @@ try {
     ##------------------------------------------------
     ## Phase 2: Regular Package Updates (Whitelist / AllExceptBlacklist)
     ##------------------------------------------------
-    Write-OrchestratorLog -Message "Phase 2: Searching for available package updates (TargetScope: $($cfg.TargetScope))..."
+    Write-OrchestratorLog -Message "Phase 2: Searching for available package updates (RunScope: $RunScope)..."
     $availableUpdates = Get-AvailableWinGetUpdates
     Write-OrchestratorLog -Message "Found packages with available updates: $($availableUpdates.Count)"
 
@@ -1256,7 +1292,7 @@ try {
             }
         }
 
-        if ($cfg.TargetScope -eq 'User') {
+        if ($RunScope -eq 'User') {
             $installedScope = Get-WinGetInstalledPackageScope -Id $pkgId
             if ($installedScope -eq 'Machine') {
                 Write-OrchestratorLog -Message "Skipping '$pkgId' in User run (installed scope is 'Machine')."
@@ -1269,7 +1305,7 @@ try {
         $ovrLogText = if (-not [string]::IsNullOrWhiteSpace($phase2Override)) { " [Override: $phase2Override]" } else { '' }
 
         Write-OrchestratorLog -Message "Starting update: $($pkg.Name) ($pkgId) [$($pkg.InstalledVersion) -> $($pkg.AvailableVersion)]$ovrLogText"
-        $updResult = Invoke-WinGetSingleUpdate -Id $pkgId -TargetScope $cfg.TargetScope -InstallerOverride $phase2Override
+        $updResult = Invoke-WinGetSingleUpdate -Id $pkgId -TargetScope $RunScope -InstallerOverride $phase2Override
 
         if ($updResult.Success) {
             if ($updResult.Action -eq 'Updated') {

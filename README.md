@@ -7,7 +7,7 @@ Enterprise-grade Windows Package Manager (`winget`) automation and configuration
 - **Dual-Backend WinGet Execution:** Uses the `Microsoft.WinGet.Client` PowerShell module when available and automatically falls back to `winget.exe` CLI when running under `NT AUTHORITY\SYSTEM` or when WinRT out-of-process COM activation is restricted.
 - **Two-Phase Orchestration:**
     - **Phase 1 (`RequiredPackages`):** Enforces baseline applications, optional missing-package installations (`InstallIfMissing`), per-package scopes (`System` / `User`), silent installer overrides (`InstallerOverride`), and declarative `PostTasks`.
-    - **Phase 2 (`UpdateMode`):** Updates installed packages using `AllExceptBlacklist`, `WhitelistOnly`, or `Disabled` mode while respecting `ProcessMap` and `TargetScope`.
+    - **Phase 2 (`UpdateMode`):** Updates installed packages using `AllExceptBlacklist`, `WhitelistOnly`, or `Disabled` mode while respecting `ProcessMap`.
 - **Declarative Post-Deployment Tasks (`PostTasks`):**
     - `RemoveDesktopShortcuts`: Removes matching `.lnk` shortcuts from the Public or User Desktop.
     - `CopyFile` \& `CopyDirectory`: Deploys license files, configuration templates, or roaming user profile assets (`%APPDATA%`) with `Overwrite` protection and root-path safeguards.

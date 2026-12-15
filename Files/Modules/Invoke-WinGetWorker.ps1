@@ -1,9 +1,9 @@
-<#
+ï»¿<#
 .SYNOPSIS
     WinGet Worker module for Snowmountainer Winget Enterprise Updater (PowerShell 5.1).
 
 .DESCRIPTION
-    Dot-sourced by Core-Orchestrator.ps1. Provides WinGet query, installation, and upgrade
+    Dot-sourced by Core-Orchestrator.ps1 (and uses its ConvertTo-ConfigBoolean). Provides WinGet query, installation, and upgrade
     functions using Microsoft.WinGet.Client with automatic fallback to winget.exe CLI when
     running under NT AUTHORITY\SYSTEM or when WinRT Out-Of-Process COM activation is blocked.
     Also provides declarative PostTask handlers: RemoveDesktopShortcuts, CopyFile,
@@ -109,15 +109,15 @@ function Initialize-WinGetBackend {
             }
             catch {
                 $errText = [string]$_
-                Write-WorkerLog -Message "Get-WinGetSource reported $errText – enabling winget.exe CLI fallback." -Level 'WARN'
+                Write-WorkerLog -Message "Get-WinGetSource reported $errText - enabling winget.exe CLI fallback." -Level 'WARN'
             }
         }
         else {
-            Write-WorkerLog -Message "Module 'Microsoft.WinGet.Client' not found – enabling winget.exe CLI fallback." -Level 'WARN'
+            Write-WorkerLog -Message "Module 'Microsoft.WinGet.Client' not found - enabling winget.exe CLI fallback." -Level 'WARN'
         }
     }
     catch {
-        Write-WorkerLog -Message "Failed to import 'Microsoft.WinGet.Client': $_ – enabling winget.exe CLI fallback." -Level 'WARN'
+        Write-WorkerLog -Message "Failed to import 'Microsoft.WinGet.Client': $_ - enabling winget.exe CLI fallback." -Level 'WARN'
     }
 
     $script:UseCliFallback = $true
@@ -176,6 +176,7 @@ function Get-CliScopeArgument {
     switch ($RequestedScope) {
         'System'          { return '--scope machine' }
         'SystemOrUnknown' { return '--scope machine' }
+        'Machine'         { return '--scope machine' }
         'User'            { return '--scope user' }
         default           { return '' }
     }
@@ -192,64 +193,61 @@ function ConvertFrom-WinGetCliTable {
         return @()
     }
 
-    $lines = @($RawOutput -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    $sepIndex = -1
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($lines[$i] -match '^-{10,}') {
-            $sepIndex = $i
-            break
-        }
-    }
+    # winget pads by display width: East Asian wide characters occupy two columns.
+    # A filler behind each of them keeps character index and column position aligned.
+    $wideChars = '[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]'
+    $filler    = [string][char]0xE000
 
-    if ($sepIndex -lt 1) {
-        return @()
-    }
-
-    $headerLine = $lines[$sepIndex - 1]
-    $idStart    = $headerLine.IndexOf('Id')
-    $verStart   = $headerLine.IndexOf('Version')
-    $availStart = $headerLine.IndexOf('Available')
-    $srcStart   = $headerLine.IndexOf('Source')
-
-    if ($idStart -lt 0 -or $verStart -lt 0) {
-        return @()
-    }
+    # Drop progress output overwritten by a carriage return, and empty lines
+    $lines = @(
+        $RawOutput -split "`r?`n" |
+            ForEach-Object { ($_ -split "`r")[-1] } |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+            ForEach-Object { [regex]::Replace($_, $wideChars, ('$0' + $filler)) }
+    )
 
     $results = @()
-    for ($r = $sepIndex + 1; $r -lt $lines.Count; $r++) {
-        $line = $lines[$r]
-        if ($line -match '^\d+\s+upgrades?\s+available' -or $line.Length -le $verStart) {
+    $columns = @()
+
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+
+        # Column titles are localized, their order is not: Name, Id, Version, Available[, Source].
+        # Every table has its own widths, so the positions are read again at each separator.
+        if ($line -match '^-{10,}') {
+            $columns = @([regex]::Matches($lines[$i - 1], '\S+') | ForEach-Object { $_.Index })
             continue
         }
 
-        $name = $line.Substring(0, [Math]::Min($idStart, $line.Length)).Trim()
-        $id   = $line.Substring($idStart, [Math]::Min($verStart - $idStart, $line.Length - $idStart)).Trim()
-
-        if ([string]::IsNullOrWhiteSpace($id) -or $id -notmatch '\.') {
+        if ($columns.Count -lt 4 -or $line.Length -le $columns[3]) {
             continue
         }
 
-        $installedVer = ''
-        $availableVer = ''
-
-        if ($availStart -gt $verStart -and $line.Length -gt $availStart) {
-            $installedVer = $line.Substring($verStart, $availStart - $verStart).Trim()
-            if ($srcStart -gt $availStart -and $line.Length -gt $srcStart) {
-                $availableVer = $line.Substring($availStart, $srcStart - $availStart).Trim()
-            }
-            else {
-                $availableVer = $line.Substring($availStart).Trim()
-            }
+        # A table row has a blank in front of every column, summary and hint texts usually do not
+        if ($line[$columns[1] - 1] -ne ' ' -or $line[$columns[2] - 1] -ne ' ' -or $line[$columns[3] - 1] -ne ' ') {
+            continue
         }
-        else {
-            $installedVer = $line.Substring($verStart).Trim()
+
+        # Package IDs contain a dot and no blanks (this also skips the header of a following table)
+        $id = $line.Substring($columns[1], $columns[2] - $columns[1]).Trim()
+        if ($id -notmatch '^\S+\.\S+$') {
+            continue
+        }
+        if ($id[-1] -eq [char]0x2026) {
+            Write-WorkerLog -Message "Skipping truncated package ID '$id' in winget output." -Level 'WARN'
+            continue
+        }
+
+        $end = $line.Length
+        if ($columns.Count -ge 5 -and $line.Length -gt $columns[4]) {
+            $end = $columns[4]
         }
 
         $results += [PSCustomObject]@{
-            Name             = $name
+            Name             = $line.Substring(0, $columns[1]).Replace($filler, '').Trim()
             Id               = $id
-            InstalledVersion = $installedVer
-            AvailableVersion = $availableVer
+            InstalledVersion = $line.Substring($columns[2], $columns[3] - $columns[2]).Trim()
+            AvailableVersion = $line.Substring($columns[3], $end - $columns[3]).Trim()
         }
     }
 
@@ -260,6 +258,22 @@ function ConvertFrom-WinGetCliTable {
 ## MARK: Package Query, Install & Upgrade
 ##================================================
 
+function Test-WinGetListEntry {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.String]$Id,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('user', 'machine')]
+        [System.String]$Scope
+    )
+
+    # winget list returns a non-zero exit code if nothing matches
+    $res = Invoke-WinGetCliProcess -Arguments ("list --id {0} --exact --scope {1} --accept-source-agreements" -f $Id, $Scope)
+    return ($res.ExitCode -eq 0)
+}
+
 function Get-WinGetInstalledPackageScope {
     [CmdletBinding()]
     param(
@@ -267,23 +281,17 @@ function Get-WinGetInstalledPackageScope {
         [System.String]$Id
     )
 
-    $uninstallRoots = @(
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
-    )
-
-    $shortName = ($Id -split '\.')[-1]
-    foreach ($root in $uninstallRoots) {
-        if (-not (Test-Path -LiteralPath $root)) { continue }
-        $subKeys = Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue
-        foreach ($sk in $subKeys) {
-            $props = Get-ItemProperty -LiteralPath $sk.PSPath -ErrorAction SilentlyContinue
-            if ($null -eq $props) { continue }
-            $dispName = if ($props.PSObject.Properties['DisplayName']) { [string]$props.DisplayName } else { '' }
-            if ($sk.PSChildName -eq $Id -or (-not [string]::IsNullOrWhiteSpace($dispName) -and $dispName -like "*$shortName*")) {
-                return 'Machine'
-            }
+    try {
+        # A user installation is handled by the user run, even if a machine-wide copy exists too
+        if (Test-WinGetListEntry -Id $Id -Scope 'user') {
+            return 'User'
         }
+        if (Test-WinGetListEntry -Id $Id -Scope 'machine') {
+            return 'Machine'
+        }
+    }
+    catch {
+        Write-WorkerLog -Message "Could not determine the install scope of '$Id': $($_.Exception.Message)" -Level 'WARN'
     }
 
     return 'User'
@@ -300,11 +308,11 @@ function Test-WinGetPackageInstalled {
 
     if (-not $script:UseCliFallback) {
         try {
-            $pkg = Get-WinGetPackage -Id $Id -Exact -ErrorAction SilentlyContinue
+            $pkg = Get-WinGetPackage -Id $Id -MatchOption EqualsCaseInsensitive -ErrorAction Stop
             return ($null -ne $pkg -and @($pkg).Count -gt 0)
         }
         catch {
-            Write-WorkerLog -Message "Get-WinGetPackage failed for '$Id': $_ – falling back to CLI check." -Level 'WARN'
+            Write-WorkerLog -Message "Get-WinGetPackage failed for '$Id': $_ - falling back to CLI check." -Level 'WARN'
         }
     }
 
@@ -332,7 +340,7 @@ function Get-AvailableWinGetUpdates {
             return @($mapped)
         }
         catch {
-            Write-WorkerLog -Message "Get-WinGetPackage update scan failed: $_ – using winget.exe CLI." -Level 'WARN'
+            Write-WorkerLog -Message "Get-WinGetPackage update scan failed: $_ - using winget.exe CLI." -Level 'WARN'
             $script:UseCliFallback = $true
         }
     }
@@ -360,12 +368,11 @@ function Invoke-WinGetSingleUpdate {
         try {
             $updParams = @{
                 Id          = $Id
-                Exact       = $true
                 Mode        = 'Silent'
                 Force       = $true
                 ErrorAction = 'Stop'
             }
-            if ($TargetScope -in @('System', 'SystemOrUnknown')) {
+            if ($TargetScope -in @('System', 'SystemOrUnknown', 'Machine')) {
                 $updParams['Scope'] = 'System'
             }
             elseif ($TargetScope -eq 'User') {
@@ -380,10 +387,10 @@ function Invoke-WinGetSingleUpdate {
                 Write-WorkerLog -Message "Module upgrade succeeded: $Id"
                 return [PSCustomObject]@{ Success = $true; Action = 'Updated' }
             }
-            Write-WorkerLog -Message "Module upgrade returned status '$($out.Status)' for '$Id' – trying CLI fallback." -Level 'WARN'
+            Write-WorkerLog -Message "Module upgrade returned status '$($out.Status)' for '$Id' - trying CLI fallback." -Level 'WARN'
         }
         catch {
-            Write-WorkerLog -Message "Module upgrade failed for '$Id': $_ – trying CLI fallback." -Level 'WARN'
+            Write-WorkerLog -Message "Module upgrade failed for '$Id': $_ - trying CLI fallback." -Level 'WARN'
         }
     }
 
@@ -575,7 +582,7 @@ function Invoke-PostTaskCopyFile {
 
     $overwrite = $true
     if ($TaskSpec.PSObject.Properties['Overwrite'] -and ($null -ne $TaskSpec.Overwrite)) {
-        $overwrite = [System.Convert]::ToBoolean($TaskSpec.Overwrite)
+        $overwrite = ConvertTo-ConfigBoolean -Value $TaskSpec.Overwrite -Fallback $false -Name "PostTask Overwrite ($PackageId)"
     }
 
     $sourceResolved = Expand-WorkerEnvironmentPath -PathValue $rawSource
@@ -593,7 +600,7 @@ function Invoke-PostTaskCopyFile {
     }
 
     if ((Test-Path -LiteralPath $destResolved -PathType Leaf) -and (-not $overwrite)) {
-        Write-WorkerLog -Message "PostTask CopyFile for '$PackageId': target '$destResolved' already exists and Overwrite is False – keeping existing file."
+        Write-WorkerLog -Message "PostTask CopyFile for '$PackageId': target '$destResolved' already exists and Overwrite is False - keeping existing file."
         return
     }
 
@@ -625,7 +632,7 @@ function Invoke-PostTaskCopyDirectory {
 
     $overwrite = $true
     if ($TaskSpec.PSObject.Properties['Overwrite'] -and ($null -ne $TaskSpec.Overwrite)) {
-        $overwrite = [System.Convert]::ToBoolean($TaskSpec.Overwrite)
+        $overwrite = ConvertTo-ConfigBoolean -Value $TaskSpec.Overwrite -Fallback $false -Name "PostTask Overwrite ($PackageId)"
     }
 
     $sourceResolved = (Expand-WorkerEnvironmentPath -PathValue $rawSource).TrimEnd('\')
@@ -710,7 +717,7 @@ function Invoke-PostTaskDeleteFile {
     $resolvedPath = Expand-WorkerEnvironmentPath -PathValue $rawPath
 
     if (-not (Test-Path -LiteralPath $resolvedPath -PathType Leaf)) {
-        Write-WorkerLog -Message "PostTask DeleteFile for '$PackageId': target file not found at '$resolvedPath' – skipping."
+        Write-WorkerLog -Message "PostTask DeleteFile for '$PackageId': target file not found at '$resolvedPath' - skipping."
         return
     }
 
@@ -762,7 +769,7 @@ function Invoke-PostTaskDeleteDirectory {
     }
 
     if (-not (Test-Path -LiteralPath $resolvedPath -PathType Container)) {
-        Write-WorkerLog -Message "PostTask DeleteDirectory for '$PackageId': target directory not found at '$resolvedPath' – skipping."
+        Write-WorkerLog -Message "PostTask DeleteDirectory for '$PackageId': target directory not found at '$resolvedPath' - skipping."
         return
     }
 
@@ -939,7 +946,7 @@ function Invoke-RequiredPackagePostTasks {
                     Invoke-PostTaskSetRegistryValue -PackageId $PackageId -TaskSpec $task
                 }
                 default {
-                    Write-WorkerLog -Message "Unknown PostTask type '$taskType' for '$PackageId' – skipping." -Level 'WARN'
+                    Write-WorkerLog -Message "Unknown PostTask type '$taskType' for '$PackageId' - skipping." -Level 'WARN'
                 }
             }
         }

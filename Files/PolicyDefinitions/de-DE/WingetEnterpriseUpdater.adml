@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
                            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                           revision="1.1"
+                           revision="1.2"
                            schemaVersion="1.0"
                            xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <displayName>Winget Enterprise Updater</displayName>
@@ -28,13 +28,6 @@
       <string id="UpdateMode_AllExceptBlacklist">AllExceptBlacklist (Alle ausser Blacklist)</string>
       <string id="UpdateMode_WhitelistOnly">WhitelistOnly (Nur Whitelist)</string>
       <string id="UpdateMode_Disabled">Disabled (Deaktiviert)</string>
-
-      <string id="TargetScope">Ziel-Scope (TargetScope)</string>
-      <string id="TargetScope_Help">Legt den Standard-Installationsbereich für WinGet-Operationen fest.</string>
-      <string id="TargetScope_System">System (Maschinenweit)</string>
-      <string id="TargetScope_SystemOrUnknown">SystemOrUnknown (Maschinenweit oder unbekannt)</string>
-      <string id="TargetScope_User">User (Benutzerkontext)</string>
-      <string id="TargetScope_Any">Any (Beliebig)</string>
 
       <string id="SkipIfProcessRunning">Update überspringen, wenn Anwendung läuft</string>
       <string id="SkipIfProcessRunning_Help">Überspringt Installationen und Updates für Pakete, deren zugeordnete Prozesse in der ProcessMap aktuell ausgeführt werden.</string>
@@ -97,9 +90,6 @@
     <presentationTable>
       <presentation id="UpdateMode">
         <dropdownList refId="UpdateModeEnum" defaultItem="0" noSort="true">Aktualisierungsmodus:</dropdownList>
-      </presentation>
-      <presentation id="TargetScope">
-        <dropdownList refId="TargetScopeEnum" defaultItem="0" noSort="true">Ziel-Scope:</dropdownList>
       </presentation>
       <presentation id="LogRetentionDays">
         <decimalTextBox refId="LogRetentionDaysVal" defaultValue="30" spinStep="1">Aufbewahrungsdauer in Tagen:</decimalTextBox>
