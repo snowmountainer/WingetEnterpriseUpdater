@@ -9,6 +9,10 @@
     Also provides declarative PostTask handlers: RemoveDesktopShortcuts, CopyFile,
     CopyDirectory, DeleteFile, DeleteDirectory, and SetRegistryValue.
 
+    winget.exe calls are limited by a timeout (the process tree is terminated on expiry), use
+    --source winget and --disable-interactivity, and their exit codes are mapped to an outcome
+    (Success, UpToDate, Deferred, Failed). The update scan runs once per run.
+
 .PARAMETER Scope
     Execution scope ('System', 'SystemOrUnknown', 'User', 'Any').
 
@@ -33,6 +37,34 @@ $script:WorkerLogFile     = $LogFilePath
 $script:UseCliFallback    = $false
 $script:WinGetExePath     = $null
 $script:WinGetInitialized = $false
+
+# Source used for every winget call. msstore packages are deliberately out of scope: they cannot be
+# updated from the SYSTEM account.
+$script:WinGetSourceName         = 'winget'
+# Upper limits for a single winget.exe call. On expiry the whole process tree is terminated.
+$script:CliQueryTimeoutSeconds   = 300    # list / upgrade scan (may include a source refresh)
+$script:CliInstallTimeoutSeconds = 1800   # install / upgrade of one package
+# Update scan: performed once per run and reused (Phase 1 asks per required package, Phase 2 once more).
+$script:UpdateScanCache          = $null
+$script:UpdateScanFailed         = $false
+
+# winget.exe exit codes (HRESULTs, key = signed Int32 as text; source: winget-cli AppInstallerErrors.h)
+#   Success  : the package is in the requested state
+#   UpToDate : nothing to do
+#   Deferred : package or files in use - retried by the next run
+$script:WinGetExitCodeMap = @{
+    '0'           = @{ Outcome = 'Success';  RebootRequired = $false; Name = 'OK' }
+    '-1978334967' = @{ Outcome = 'Success';  RebootRequired = $true;  Name = 'INSTALL_REBOOT_REQUIRED_TO_FINISH' }          # 0x8A150109
+    '-1978334965' = @{ Outcome = 'Success';  RebootRequired = $true;  Name = 'INSTALL_REBOOT_INITIATED' }                    # 0x8A15010B
+    '-1978335189' = @{ Outcome = 'UpToDate'; RebootRequired = $false; Name = 'UPDATE_NOT_APPLICABLE' }                       # 0x8A15002B
+    '-1978335135' = @{ Outcome = 'UpToDate'; RebootRequired = $false; Name = 'PACKAGE_ALREADY_INSTALLED' }                   # 0x8A150061
+    '-1978334963' = @{ Outcome = 'UpToDate'; RebootRequired = $false; Name = 'INSTALL_ALREADY_INSTALLED' }                   # 0x8A15010D
+    '-1978334962' = @{ Outcome = 'UpToDate'; RebootRequired = $false; Name = 'INSTALL_DOWNGRADE' }                           # 0x8A15010E
+    '-1978334975' = @{ Outcome = 'Deferred'; RebootRequired = $false; Name = 'INSTALL_PACKAGE_IN_USE' }                      # 0x8A150101
+    '-1978334974' = @{ Outcome = 'Deferred'; RebootRequired = $false; Name = 'INSTALL_INSTALL_IN_PROGRESS' }                 # 0x8A150102
+    '-1978334973' = @{ Outcome = 'Deferred'; RebootRequired = $false; Name = 'INSTALL_FILE_IN_USE' }                         # 0x8A150103
+    '-1978334959' = @{ Outcome = 'Deferred'; RebootRequired = $false; Name = 'INSTALL_PACKAGE_IN_USE_BY_APPLICATION' }       # 0x8A150111
+}
 
 function Write-WorkerLog {
     [CmdletBinding()]
@@ -127,11 +159,74 @@ function Initialize-WinGetBackend {
     Write-WorkerLog -Message "CLI fallback active using: $($script:WinGetExePath)"
 }
 
+function Get-WinGetModuleSourceSplat {
+    [CmdletBinding()]
+    [OutputType([System.Collections.Hashtable])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.String]$CommandName
+    )
+
+    # Older module versions have no -Source parameter: only pass it when the cmdlet knows it
+    $cmd = Get-Command -Name $CommandName -ErrorAction SilentlyContinue
+    if ($null -ne $cmd -and $cmd.Parameters.ContainsKey('Source')) {
+        return @{ Source = $script:WinGetSourceName }
+    }
+
+    return @{}
+}
+
+function Stop-WorkerProcessTree {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Int32]$ProcessId
+    )
+
+    # taskkill /T also ends the installer processes started by winget.exe
+    try {
+        $taskKill = Join-Path -Path $env:SystemRoot -ChildPath 'System32\taskkill.exe'
+        Start-Process -FilePath $taskKill -ArgumentList @('/PID', [string]$ProcessId, '/T', '/F') -WindowStyle Hidden -Wait -ErrorAction Stop
+    }
+    catch {
+        Write-WorkerLog -Message "taskkill failed for PID ${ProcessId}: $($_.Exception.Message)" -Level 'WARN'
+        try { Stop-Process -Id $ProcessId -Force -ErrorAction Stop } catch { }
+    }
+}
+
+function Get-WorkerStreamResult {
+    [CmdletBinding()]
+    [OutputType([System.String])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Object]$ReadTask,
+
+        [Parameter(Mandatory = $true)]
+        [System.String]$StreamName
+    )
+
+    try {
+        if ($ReadTask.Wait(15000)) {
+            return [string]$ReadTask.Result
+        }
+        Write-WorkerLog -Message "winget.exe $StreamName could not be read completely (a child process still holds the pipe)." -Level 'WARN'
+    }
+    catch {
+        Write-WorkerLog -Message "Reading winget.exe $StreamName failed: $($_.Exception.Message)" -Level 'WARN'
+    }
+
+    return ''
+}
+
 function Invoke-WinGetCliProcess {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [System.String]$Arguments
+        [System.String]$Arguments,
+
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(10, 86400)]
+        [System.Int32]$TimeoutSeconds = $script:CliQueryTimeoutSeconds
     )
 
     if ([string]::IsNullOrWhiteSpace($script:WinGetExePath)) {
@@ -143,7 +238,8 @@ function Invoke-WinGetCliProcess {
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName               = $script:WinGetExePath
-    $psi.Arguments              = $Arguments
+    # Unattended run: winget must never wait for input
+    $psi.Arguments              = "$Arguments --disable-interactivity"
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError  = $true
     $psi.UseShellExecute        = $false
@@ -155,15 +251,129 @@ function Invoke-WinGetCliProcess {
     $proc.StartInfo = $psi
     $null = $proc.Start()
 
-    $stdout = $proc.StandardOutput.ReadToEnd()
-    $stderr = $proc.StandardError.ReadToEnd()
-    $proc.WaitForExit()
+    # Both pipes are read concurrently: reading them one after the other blocks as soon as winget
+    # fills the buffer of the pipe that is not being read at that moment.
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+
+    $timedOut = $false
+    if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+        $timedOut = $true
+        Write-WorkerLog -Message "winget.exe did not finish within $TimeoutSeconds s (PID $($proc.Id)) - terminating the process tree. Args: $Arguments" -Level 'ERROR'
+        Stop-WorkerProcessTree -ProcessId $proc.Id
+        $null = $proc.WaitForExit(15000)
+    }
+
+    $stdout = Get-WorkerStreamResult -ReadTask $stdoutTask -StreamName 'stdout'
+    $stderr = Get-WorkerStreamResult -ReadTask $stderrTask -StreamName 'stderr'
+    $exitCode = if ($timedOut) { -1 } else { $proc.ExitCode }
+    $proc.Dispose()
 
     return [PSCustomObject]@{
-        ExitCode = $proc.ExitCode
+        ExitCode = $exitCode
         StdOut   = $stdout
         StdErr   = $stderr
+        TimedOut = $timedOut
     }
+}
+
+function ConvertFrom-WinGetExitCode {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Int32]$ExitCode,
+
+        [Parameter(Mandatory = $false)]
+        [System.Boolean]$TimedOut = $false
+    )
+
+    if ($TimedOut) {
+        return [PSCustomObject]@{ Outcome = 'Failed'; RebootRequired = $false; Name = 'TIMEOUT' }
+    }
+
+    $key = $ExitCode.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+    if ($script:WinGetExitCodeMap.ContainsKey($key)) {
+        $entry = $script:WinGetExitCodeMap[$key]
+        return [PSCustomObject]@{
+            Outcome        = [string]$entry.Outcome
+            RebootRequired = [bool]$entry.RebootRequired
+            Name           = [string]$entry.Name
+        }
+    }
+
+    return [PSCustomObject]@{ Outcome = 'Failed'; RebootRequired = $false; Name = 'UNKNOWN' }
+}
+
+function New-WinGetOperationResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Boolean]$Success,
+
+        # Installed, Updated, AlreadyUpToDate, Deferred, Failed (plus the Skipped* values of the callers)
+        [Parameter(Mandatory = $true)]
+        [System.String]$Action,
+
+        [Parameter(Mandatory = $false)]
+        [System.Boolean]$RebootRequired = $false
+    )
+
+    return [PSCustomObject]@{
+        Success        = $Success
+        Action         = $Action
+        RebootRequired = $RebootRequired
+    }
+}
+
+function ConvertTo-WinGetOperationResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Object]$CliResult,
+
+        [Parameter(Mandatory = $true)]
+        [System.String]$Id,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Installed', 'Updated')]
+        [System.String]$SuccessAction,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('install', 'upgrade')]
+        [System.String]$Verb
+    )
+
+    $mapped   = ConvertFrom-WinGetExitCode -ExitCode ([int]$CliResult.ExitCode) -TimedOut ([bool]$CliResult.TimedOut)
+    $codeText = 'ExitCode={0} / 0x{1:X8} / {2}' -f $CliResult.ExitCode, ([int]$CliResult.ExitCode), $mapped.Name
+
+    switch ($mapped.Outcome) {
+        'Success' {
+            if ($mapped.RebootRequired) {
+                Write-WorkerLog -Message "CLI $Verb succeeded: $Id ($codeText) - a restart is required to finish the installation." -Level 'WARN'
+            }
+            else {
+                Write-WorkerLog -Message "CLI $Verb succeeded: $Id ($codeText)"
+            }
+            return (New-WinGetOperationResult -Success $true -Action $SuccessAction -RebootRequired $mapped.RebootRequired)
+        }
+        'UpToDate' {
+            Write-WorkerLog -Message "CLI $Verb for '$Id': nothing to do ($codeText) - treating as up to date."
+            return (New-WinGetOperationResult -Success $true -Action 'AlreadyUpToDate')
+        }
+        'Deferred' {
+            Write-WorkerLog -Message "CLI $Verb for '$Id' deferred ($codeText) - package or files are in use, the next run retries." -Level 'WARN'
+            return (New-WinGetOperationResult -Success $true -Action 'Deferred')
+        }
+    }
+
+    $excerpt = (([string]$CliResult.StdOut + "`n" + [string]$CliResult.StdErr).Trim())
+    if ($excerpt.Length -gt 2000) {
+        $excerpt = $excerpt.Substring($excerpt.Length - 2000)
+    }
+    $excerpt = [regex]::Replace($excerpt, '\s*[\r\n]+\s*', ' | ')
+
+    Write-WorkerLog -Message "CLI $Verb failed for '$Id' ($codeText). Output: $excerpt" -Level 'ERROR'
+    return (New-WinGetOperationResult -Success $false -Action 'Failed')
 }
 
 function Get-CliScopeArgument {
@@ -270,7 +480,7 @@ function Test-WinGetListEntry {
     )
 
     # winget list returns a non-zero exit code if nothing matches
-    $res = Invoke-WinGetCliProcess -Arguments ("list --id {0} --exact --scope {1} --accept-source-agreements" -f $Id, $Scope)
+    $res = Invoke-WinGetCliProcess -Arguments ("list --id {0} --exact --scope {1} --source {2} --accept-source-agreements" -f $Id, $Scope, $script:WinGetSourceName) -TimeoutSeconds $script:CliQueryTimeoutSeconds
     return ($res.ExitCode -eq 0)
 }
 
@@ -308,7 +518,8 @@ function Test-WinGetPackageInstalled {
 
     if (-not $script:UseCliFallback) {
         try {
-            $pkg = Get-WinGetPackage -Id $Id -MatchOption EqualsCaseInsensitive -ErrorAction Stop
+            $srcSplat = Get-WinGetModuleSourceSplat -CommandName 'Get-WinGetPackage'
+            $pkg = Get-WinGetPackage -Id $Id -MatchOption EqualsCaseInsensitive @srcSplat -ErrorAction Stop
             return ($null -ne $pkg -and @($pkg).Count -gt 0)
         }
         catch {
@@ -316,7 +527,7 @@ function Test-WinGetPackageInstalled {
         }
     }
 
-    $res = Invoke-WinGetCliProcess -Arguments ("list --id {0} --exact --accept-source-agreements" -f $Id)
+    $res = Invoke-WinGetCliProcess -Arguments ("list --id {0} --exact --source {1} --accept-source-agreements" -f $Id, $script:WinGetSourceName) -TimeoutSeconds $script:CliQueryTimeoutSeconds
     return ($res.ExitCode -eq 0 -and ($res.StdOut -match [regex]::Escape($Id)))
 }
 
@@ -324,20 +535,28 @@ function Get-AvailableWinGetUpdates {
     [CmdletBinding()]
     param()
 
+    # One scan per run: Phase 1 asks once per required package, Phase 2 asks again.
+    if ($null -ne $script:UpdateScanCache) {
+        return @($script:UpdateScanCache)
+    }
+
     Initialize-WinGetBackend
+    $script:UpdateScanFailed = $false
+    $result = $null
 
     if (-not $script:UseCliFallback) {
         try {
-            $pkgs = Get-WinGetPackage -ErrorAction Stop | Where-Object { $_.IsUpdateAvailable -eq $true }
-            $mapped = foreach ($p in @($pkgs)) {
+            $srcSplat = Get-WinGetModuleSourceSplat -CommandName 'Get-WinGetPackage'
+            $pkgs = Get-WinGetPackage @srcSplat -ErrorAction Stop | Where-Object { $_.IsUpdateAvailable -eq $true }
+            # foreach skips $null: @($null) would yield one empty entry when nothing matches
+            $result = @(foreach ($p in $pkgs) {
                 [PSCustomObject]@{
                     Name             = [string]$p.Name
                     Id               = [string]$p.Id
                     InstalledVersion = [string]$p.InstalledVersion
                     AvailableVersion = if (@($p.AvailableVersions).Count -gt 0) { [string]$p.AvailableVersions[0] } else { '' }
                 }
-            }
-            return @($mapped)
+            })
         }
         catch {
             Write-WorkerLog -Message "Get-WinGetPackage update scan failed: $_ - using winget.exe CLI." -Level 'WARN'
@@ -345,8 +564,35 @@ function Get-AvailableWinGetUpdates {
         }
     }
 
-    $res = Invoke-WinGetCliProcess -Arguments 'upgrade --include-unknown --accept-source-agreements'
-    return @(ConvertFrom-WinGetCliTable -RawOutput $res.StdOut)
+    if ($null -eq $result) {
+        $res = Invoke-WinGetCliProcess -Arguments ("upgrade --include-unknown --source {0} --accept-source-agreements" -f $script:WinGetSourceName) -TimeoutSeconds $script:CliQueryTimeoutSeconds
+
+        # 0 = scan completed (also without updates); 0x8A150014 NO_APPLICATIONS_FOUND = nothing installed from this source
+        if ($res.TimedOut -or ($res.ExitCode -ne 0 -and $res.ExitCode -ne -1978335212)) {
+            $script:UpdateScanFailed = $true
+            $excerpt = [regex]::Replace(([string]$res.StdOut + ' ' + [string]$res.StdErr).Trim(), '\s*[\r\n]+\s*', ' | ')
+            if ($excerpt.Length -gt 1000) {
+                $excerpt = $excerpt.Substring($excerpt.Length - 1000)
+            }
+            Write-WorkerLog -Message "Update scan failed (ExitCode=$($res.ExitCode), TimedOut=$($res.TimedOut)). Output: $excerpt" -Level 'ERROR'
+            $result = @()
+        }
+        else {
+            $result = @(ConvertFrom-WinGetCliTable -RawOutput $res.StdOut)
+        }
+    }
+
+    # A failed scan is cached as well: every further call would only wait for the same timeout again.
+    $script:UpdateScanCache = $result
+    return @($result)
+}
+
+function Test-WinGetUpdateScanFailed {
+    [CmdletBinding()]
+    [OutputType([System.Boolean])]
+    param()
+
+    return [bool]$script:UpdateScanFailed
 }
 
 function Invoke-WinGetSingleUpdate {
@@ -372,6 +618,7 @@ function Invoke-WinGetSingleUpdate {
                 Force       = $true
                 ErrorAction = 'Stop'
             }
+            $updParams += Get-WinGetModuleSourceSplat -CommandName 'Update-WinGetPackage'
             if ($TargetScope -in @('System', 'SystemOrUnknown', 'Machine')) {
                 $updParams['Scope'] = 'System'
             }
@@ -383,11 +630,23 @@ function Invoke-WinGetSingleUpdate {
             }
 
             $out = Update-WinGetPackage @updParams
-            if ($out.Status -eq 'Ok') {
-                Write-WorkerLog -Message "Module upgrade succeeded: $Id"
-                return [PSCustomObject]@{ Success = $true; Action = 'Updated' }
+            $statusText = [string]$out.Status
+
+            if ($statusText -eq 'Ok') {
+                $rebootRequired = ($null -ne $out.PSObject.Properties['RebootRequired']) -and [bool]$out.RebootRequired
+                if ($rebootRequired) {
+                    Write-WorkerLog -Message "Module upgrade succeeded: $Id - a restart is required to finish the installation." -Level 'WARN'
+                }
+                else {
+                    Write-WorkerLog -Message "Module upgrade succeeded: $Id"
+                }
+                return (New-WinGetOperationResult -Success $true -Action 'Updated' -RebootRequired $rebootRequired)
             }
-            Write-WorkerLog -Message "Module upgrade returned status '$($out.Status)' for '$Id' - trying CLI fallback." -Level 'WARN'
+            if ($statusText -eq 'NoApplicableUpgrade') {
+                Write-WorkerLog -Message "Module reports no applicable upgrade for '$Id' - treating as up to date."
+                return (New-WinGetOperationResult -Success $true -Action 'AlreadyUpToDate')
+            }
+            Write-WorkerLog -Message "Module upgrade returned status '$statusText' for '$Id' - trying CLI fallback." -Level 'WARN'
         }
         catch {
             Write-WorkerLog -Message "Module upgrade failed for '$Id': $_ - trying CLI fallback." -Level 'WARN'
@@ -396,19 +655,13 @@ function Invoke-WinGetSingleUpdate {
 
     $scopeArg = Get-CliScopeArgument -RequestedScope $TargetScope
     $ovrArg   = if (-not [string]::IsNullOrWhiteSpace($InstallerOverride)) { "--override `"$InstallerOverride`"" } else { '' }
-    $cliArgs  = (@("upgrade --id $Id --exact --silent --force", $scopeArg, $ovrArg, '--accept-package-agreements --accept-source-agreements') |
+    $cliArgs  = (@("upgrade --id $Id --exact --silent --force", $scopeArg, $ovrArg, "--source $($script:WinGetSourceName) --accept-package-agreements --accept-source-agreements") |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ' '
 
     Write-WorkerLog -Message "Running winget.exe upgrade: Id='$Id', Args='$cliArgs'"
-    $res = Invoke-WinGetCliProcess -Arguments $cliArgs
+    $res = Invoke-WinGetCliProcess -Arguments $cliArgs -TimeoutSeconds $script:CliInstallTimeoutSeconds
 
-    if ($res.ExitCode -eq 0) {
-        Write-WorkerLog -Message "CLI upgrade succeeded: $Id (ExitCode=0)"
-        return [PSCustomObject]@{ Success = $true; Action = 'Updated' }
-    }
-
-    Write-WorkerLog -Message "CLI upgrade failed for '$Id' (ExitCode=$($res.ExitCode)). StdOut: $($res.StdOut.Trim())" -Level 'ERROR'
-    return [PSCustomObject]@{ Success = $false; Action = 'Failed' }
+    return (ConvertTo-WinGetOperationResult -CliResult $res -Id $Id -SuccessAction 'Updated' -Verb 'upgrade')
 }
 
 function Invoke-WinGetPackageInstallOrUpgrade {
@@ -434,7 +687,7 @@ function Invoke-WinGetPackageInstallOrUpgrade {
 
     if ($TargetScope -eq 'User' -and $PackageScope -in @('System', 'Machine')) {
         Write-WorkerLog -Message "Skipping required package '$Id' in User run (PackageScope='$PackageScope')."
-        return [PSCustomObject]@{ Success = $true; Action = 'SkippedSystemScope' }
+        return (New-WinGetOperationResult -Success $true -Action 'SkippedSystemScope')
     }
 
     $isInstalled = Test-WinGetPackageInstalled -Id $Id
@@ -445,19 +698,23 @@ function Invoke-WinGetPackageInstallOrUpgrade {
             if ($instScope -eq 'Machine') {
                 if (-not $AllowInstall) {
                     Write-WorkerLog -Message "Required package '$Id' is installed at Machine scope; treating as AlreadyUpToDate for User PostTasks (InstallIfMissing is disabled)."
-                    return [PSCustomObject]@{ Success = $true; Action = 'AlreadyUpToDate' }
+                    return (New-WinGetOperationResult -Success $true -Action 'AlreadyUpToDate')
                 }
                 Write-WorkerLog -Message "Skipping required package '$Id' in User run (installed scope is 'Machine')."
-                return [PSCustomObject]@{ Success = $true; Action = 'SkippedMachineScope' }
+                return (New-WinGetOperationResult -Success $true -Action 'SkippedMachineScope')
             }
         }
 
-        $availList = Get-AvailableWinGetUpdates
-        $hasUpdate = @($availList | Where-Object { $_.Id -eq $Id }).Count -gt 0
+        $availList = @(Get-AvailableWinGetUpdates)
+        if (Test-WinGetUpdateScanFailed) {
+            Write-WorkerLog -Message "Cannot tell whether required package '$Id' needs an update: the update scan failed." -Level 'ERROR'
+            return (New-WinGetOperationResult -Success $false -Action 'Failed')
+        }
 
+        $hasUpdate = @($availList | Where-Object { $_.Id -eq $Id }).Count -gt 0
         if (-not $hasUpdate) {
             Write-WorkerLog -Message "Required package '$Id' is already installed and up to date."
-            return [PSCustomObject]@{ Success = $true; Action = 'AlreadyUpToDate' }
+            return (New-WinGetOperationResult -Success $true -Action 'AlreadyUpToDate')
         }
 
         $effectiveScope = if (-not [string]::IsNullOrWhiteSpace($PackageScope)) { $PackageScope } else { $TargetScope }
@@ -469,30 +726,24 @@ function Invoke-WinGetPackageInstallOrUpgrade {
             $instScope = Get-WinGetInstalledPackageScope -Id $Id
             if ($instScope -eq 'Machine') {
                 Write-WorkerLog -Message "Required package '$Id' is installed at Machine scope; treating as AlreadyUpToDate for User PostTasks (InstallIfMissing is disabled)."
-                return [PSCustomObject]@{ Success = $true; Action = 'AlreadyUpToDate' }
+                return (New-WinGetOperationResult -Success $true -Action 'AlreadyUpToDate')
             }
         }
 
         Write-WorkerLog -Message "Required package '$Id' is not installed and InstallIfMissing is disabled."
-        return [PSCustomObject]@{ Success = $true; Action = 'SkippedNotInstalled' }
+        return (New-WinGetOperationResult -Success $true -Action 'SkippedNotInstalled')
     }
 
     $effectiveInstallScope = if (-not [string]::IsNullOrWhiteSpace($PackageScope)) { $PackageScope } else { $TargetScope }
     $scopeArg = Get-CliScopeArgument -RequestedScope $effectiveInstallScope
     $ovrArg   = if (-not [string]::IsNullOrWhiteSpace($InstallerOverride)) { "--override `"$InstallerOverride`"" } else { '' }
-    $cliArgs  = (@("install --id $Id --exact --silent", $scopeArg, $ovrArg, '--accept-package-agreements --accept-source-agreements') |
+    $cliArgs  = (@("install --id $Id --exact --silent", $scopeArg, $ovrArg, "--source $($script:WinGetSourceName) --accept-package-agreements --accept-source-agreements") |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ' '
 
     Write-WorkerLog -Message "Installing missing required package via winget.exe: Id='$Id', Args='$cliArgs'"
-    $res = Invoke-WinGetCliProcess -Arguments $cliArgs
+    $res = Invoke-WinGetCliProcess -Arguments $cliArgs -TimeoutSeconds $script:CliInstallTimeoutSeconds
 
-    if ($res.ExitCode -eq 0) {
-        Write-WorkerLog -Message "CLI installation succeeded: $Id (ExitCode=0)"
-        return [PSCustomObject]@{ Success = $true; Action = 'Installed' }
-    }
-
-    Write-WorkerLog -Message "CLI installation failed for '$Id' (ExitCode=$($res.ExitCode)). StdOut: $($res.StdOut.Trim())" -Level 'ERROR'
-    return [PSCustomObject]@{ Success = $false; Action = 'Failed' }
+    return (ConvertTo-WinGetOperationResult -CliResult $res -Id $Id -SuccessAction 'Installed' -Verb 'install')
 }
 
 ##================================================
@@ -689,6 +940,173 @@ function Invoke-PostTaskCopyDirectory {
     Write-WorkerLog -Message "PostTask CopyDirectory for '$PackageId' succeeded: '$sourceResolved' -> '$destResolved' (Overwrite=$overwrite)."
 }
 
+function Resolve-SafePostTaskDeletePath {
+    <#
+    .SYNOPSIS
+        Safety net for DeleteFile / DeleteDirectory: returns the normalized absolute path, or $null if the
+        target must not be deleted (the reason is logged as ERROR).
+
+    .DESCRIPTION
+        Blocks wildcards, relative and 8.3 short paths, the Windows directory, program, data and profile
+        roots (the path itself and every folder above them), the profile folders below C:\Users, paths less
+        than two levels below the drive or share root, and reparse points (junctions, symlinks) on the
+        target, inside the target and on the parents below the closest protected root.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.String])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.String]$PackageId,
+
+        [Parameter(Mandatory = $true)]
+        [System.String]$TaskType,
+
+        [Parameter(Mandatory = $true)]
+        [System.String]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('File', 'Directory')]
+        [System.String]$ItemType
+    )
+
+    $Path = $Path.Trim().Replace('/', '\')
+
+    $deny = {
+        param([System.String]$Reason)
+        Write-WorkerLog -Message "PostTask $TaskType for '$PackageId' blocked: $Reason (Path='$Path')." -Level 'ERROR'
+    }
+
+    if ($Path.IndexOfAny([char[]]@('*', '?')) -ge 0) {
+        & $deny 'wildcards are not allowed'
+        return $null
+    }
+    if ($Path -match '~\d') {
+        & $deny 'short (8.3) path names are not allowed'
+        return $null
+    }
+    if ($Path -notmatch '^(?:[A-Za-z]:\\|\\\\[^\\?.][^\\]*\\[^\\]+)') {
+        & $deny 'only absolute drive or UNC paths are allowed'
+        return $null
+    }
+
+    try {
+        $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    }
+    catch {
+        & $deny "path is invalid ($($_.Exception.Message))"
+        return $null
+    }
+
+    $comparison = [System.StringComparison]::OrdinalIgnoreCase
+
+    $usersRoot = $null
+    if (-not [string]::IsNullOrWhiteSpace($env:SystemDrive)) {
+        $usersRoot = "$($env:SystemDrive)\Users"
+    }
+
+    $systemRoot = $null
+    if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {
+        $systemRoot = [System.IO.Path]::GetFullPath($env:SystemRoot).TrimEnd('\')
+    }
+
+    $protectedRoots = New-Object 'System.Collections.Generic.List[string]'
+    $candidates = @(
+        $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432, $env:ProgramData,
+        $env:Public, $env:UserProfile, $env:AppData, $env:LocalAppData, $env:TEMP, $env:TMP, $usersRoot
+    )
+    foreach ($candidate in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
+        try {
+            $protectedRoots.Add([System.IO.Path]::GetFullPath($candidate).TrimEnd('\'))
+        }
+        catch { }
+    }
+
+    # The path itself or one of its parents is a protected root
+    foreach ($root in $protectedRoots) {
+        if ($root.Equals($full, $comparison) -or $root.StartsWith($full + '\', $comparison)) {
+            & $deny "path is, or contains, the protected location '$root'"
+            return $null
+        }
+    }
+
+    if ($null -ne $systemRoot -and $full.StartsWith($systemRoot + '\', $comparison)) {
+        & $deny 'path is inside the Windows directory'
+        return $null
+    }
+
+    if ($null -ne $usersRoot) {
+        $parentOfTarget = [System.IO.Path]::GetDirectoryName($full)
+        if ($null -ne $parentOfTarget -and $parentOfTarget.TrimEnd('\').Equals($usersRoot, $comparison)) {
+            & $deny 'path is a user profile root'
+            return $null
+        }
+    }
+
+    $rootPart = [System.IO.Path]::GetPathRoot($full).TrimEnd('\')
+    $relative = $full.Substring([Math]::Min($rootPart.Length, $full.Length)).Trim('\')
+    $depth    = if ($relative.Length -eq 0) { 0 } else { @($relative.Split('\')).Count }
+    if ($depth -lt 2) {
+        & $deny 'path must be at least two levels below the drive or share root'
+        return $null
+    }
+
+    # Reparse points: a recursive delete must never be redirected to another location
+    try {
+        $exists = if ($ItemType -eq 'Directory') {
+            Test-Path -LiteralPath $full -PathType Container
+        }
+        else {
+            Test-Path -LiteralPath $full -PathType Leaf
+        }
+
+        if ($exists) {
+            $reparse = [System.IO.FileAttributes]::ReparsePoint
+
+            if ($ItemType -eq 'Directory') {
+                $item = Get-Item -LiteralPath $full -Force -ErrorAction Stop
+                if (($item.Attributes -band $reparse) -ne 0) {
+                    & $deny 'target is a reparse point (junction or symbolic link)'
+                    return $null
+                }
+
+                $nested = Get-ChildItem -LiteralPath $full -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue |
+                    Select-Object -First 1
+                if ($null -ne $nested) {
+                    & $deny "target contains the reparse point '$($nested.FullName)'"
+                    return $null
+                }
+            }
+
+            $cursor = [System.IO.Path]::GetDirectoryName($full)
+            while (-not [string]::IsNullOrEmpty($cursor)) {
+                $cursor = $cursor.TrimEnd('\')
+                if ($cursor.Length -le $rootPart.Length) { break }
+
+                $isProtectedBase = $false
+                foreach ($root in $protectedRoots) {
+                    if ($root.Equals($cursor, $comparison)) { $isProtectedBase = $true; break }
+                }
+                if ($isProtectedBase) { break }
+
+                $parentItem = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop
+                if (($parentItem.Attributes -band $reparse) -ne 0) {
+                    & $deny "parent folder '$cursor' is a reparse point (junction or symbolic link)"
+                    return $null
+                }
+
+                $cursor = [System.IO.Path]::GetDirectoryName($cursor)
+            }
+        }
+    }
+    catch {
+        & $deny "the target could not be inspected ($($_.Exception.Message))"
+        return $null
+    }
+
+    return $full
+}
+
 function Invoke-PostTaskDeleteFile {
     [CmdletBinding()]
     param(
@@ -714,7 +1132,10 @@ function Invoke-PostTaskDeleteFile {
         return
     }
 
-    $resolvedPath = Expand-WorkerEnvironmentPath -PathValue $rawPath
+    $resolvedPath = Resolve-SafePostTaskDeletePath -PackageId $PackageId -TaskType 'DeleteFile' -Path (Expand-WorkerEnvironmentPath -PathValue $rawPath) -ItemType 'File'
+    if ([string]::IsNullOrEmpty($resolvedPath)) {
+        return
+    }
 
     if (-not (Test-Path -LiteralPath $resolvedPath -PathType Leaf)) {
         Write-WorkerLog -Message "PostTask DeleteFile for '$PackageId': target file not found at '$resolvedPath' - skipping."
@@ -750,21 +1171,8 @@ function Invoke-PostTaskDeleteDirectory {
         return
     }
 
-    $resolvedPath = (Expand-WorkerEnvironmentPath -PathValue $rawPath).TrimEnd('\')
-
-    $blockedTargets = @(
-        'C:',
-        $env:SystemRoot.TrimEnd('\'),
-        $env:ProgramFiles.TrimEnd('\'),
-        ${env:ProgramFiles(x86)}.TrimEnd('\'),
-        $env:ProgramData.TrimEnd('\'),
-        $env:AppData.TrimEnd('\'),
-        $env:LocalAppData.TrimEnd('\'),
-        $env:UserProfile.TrimEnd('\')
-    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-
-    if ($blockedTargets -contains $resolvedPath) {
-        Write-WorkerLog -Message "PostTask DeleteDirectory for '$PackageId' blocked: unsafe root or profile destination '$resolvedPath'." -Level 'ERROR'
+    $resolvedPath = Resolve-SafePostTaskDeletePath -PackageId $PackageId -TaskType 'DeleteDirectory' -Path (Expand-WorkerEnvironmentPath -PathValue $rawPath) -ItemType 'Directory'
+    if ([string]::IsNullOrEmpty($resolvedPath)) {
         return
     }
 

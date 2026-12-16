@@ -6,7 +6,7 @@
     Reads configuration from %ProgramData%\Snowmountainer\WingetEnterpriseUpdater\Config\settings.json
     and policies from HKLM\SOFTWARE\Policies\Snowmountainer\WingetEnterpriseUpdater (registry policies
     take precedence over settings.json). Enforces RequiredPackages (including InstallerOverride,
-    scope validation, and PostTasks when installed or updated, as well as User AlreadyUpToDate runs),
+    scope validation, and PostTasks on every run for packages that are installed or up to date),
     updates installed packages, synchronizes System scheduled task triggers, enforces System task
     cooldown, queues System notifications for later User display, and shows toast notifications in
     User context only when packages were installed, updated, or deferred due to running processes.
@@ -15,6 +15,11 @@
 .PARAMETER OverrideScope
     Execution scope of this run ('System', 'SystemOrUnknown', 'User', 'Any'). Set by the scheduled
     tasks. Without it: 'System' for the SYSTEM account, otherwise 'User'.
+
+.NOTES
+    Only one instance per context runs at a time (exclusive lock file); a second start exits with 0.
+    UpdateMode 'Disabled' stops the whole run: RequiredPackages, updates and PostTasks.
+    Exit code: 0 = no failure, 1 = at least one package failed or the run was aborted.
 #>
 
 #Requires -Version 5.1
@@ -57,6 +62,7 @@ $SystemNotifyQueuePath = Join-Path -Path $SystemNotifyDir -ChildPath 'pending-sy
 $UserNotifyStatePath   = Join-Path -Path (Join-Path -Path $env:LocalAppData -ChildPath "$AppVendor\$AppFolderName") -ChildPath 'notification-state.json'
 
 $SystemTaskName = 'Snowmountainer-WingetEnterpriseUpdater-System'
+$UserTaskName   = 'Snowmountainer-WingetEnterpriseUpdater-User'
 $ModulesRoot    = $PSScriptRoot
 $WorkerScript   = Join-Path -Path $ModulesRoot -ChildPath 'Invoke-WinGetWorker.ps1'
 
@@ -90,45 +96,47 @@ function Write-OrchestratorLog {
 }
 
 ##================================================
-## MARK: Lockfile Guard
+## MARK: Instance Lock
 ##================================================
+
+# The lock is an exclusively opened file. The operating system releases it when the process ends,
+# however it ends: no stale locks and no PID reuse. The (empty) lock file itself is never deleted.
+$script:LockStream = $null
 
 function Enter-OrchestratorLock {
     [CmdletBinding()]
+    [OutputType([System.Boolean])]
     param()
 
-    if (Test-Path -LiteralPath $LockFilePath) {
-        try {
-            $lockData = Get-Content -LiteralPath $LockFilePath -Raw -Encoding UTF8 | ConvertFrom-Json
-            $existingPid = [int]$lockData.PID
-            $proc = Get-Process -Id $existingPid -ErrorAction SilentlyContinue
-            if ($proc) {
-                throw "Another orchestrator instance is already running (PID: $existingPid)."
-            }
-            Write-OrchestratorLog -Message "Cleaning up stale lockfile (PID $existingPid)." -Level 'WARN'
-        }
-        catch [System.Management.Automation.RuntimeException] {
-            throw
-        }
-        catch {
-            Write-OrchestratorLog -Message "Overwriting unreadable lockfile." -Level 'WARN'
-        }
+    try {
+        $script:LockStream = [System.IO.File]::Open(
+            $LockFilePath,
+            [System.IO.FileMode]::OpenOrCreate,
+            [System.IO.FileAccess]::ReadWrite,
+            [System.IO.FileShare]::None)
+        return $true
     }
-
-    $lockPayload = [PSCustomObject]@{
-        PID       = $PID
-        StartedAt = (Get-Date -Format 'o')
-    } | ConvertTo-Json -Compress
-
-    Set-Content -LiteralPath $LockFilePath -Value $lockPayload -Encoding UTF8 -Force
+    catch {
+        # PowerShell wraps exceptions of .NET method calls: look at the IOException inside.
+        # 32 = ERROR_SHARING_VIOLATION, 33 = ERROR_LOCK_VIOLATION: another instance holds the lock
+        $ioError = $_.Exception
+        while ($null -ne $ioError.InnerException -and -not ($ioError -is [System.IO.IOException])) {
+            $ioError = $ioError.InnerException
+        }
+        if (($ioError -is [System.IO.IOException]) -and (($ioError.HResult -band 0xFFFF) -in @(32, 33))) {
+            return $false
+        }
+        throw
+    }
 }
 
 function Exit-OrchestratorLock {
     [CmdletBinding()]
     param()
 
-    if (Test-Path -LiteralPath $LockFilePath) {
-        Remove-Item -LiteralPath $LockFilePath -Force -ErrorAction SilentlyContinue
+    if ($null -ne $script:LockStream) {
+        try { $script:LockStream.Dispose() } catch { }
+        $script:LockStream = $null
     }
 }
 
@@ -232,6 +240,8 @@ function Get-MergedConfiguration {
     [CmdletBinding()]
     param()
 
+    # Defaults of all settings: the only place in the code that defines them. The default values of the
+    # ADML presentations and settings.example.json mirror them - keep the three in sync.
     $config = [ordered]@{
         UpdateMode                  = 'AllExceptBlacklist'
         SkipIfProcessRunning        = $true
@@ -996,20 +1006,26 @@ function Show-UserToastNotification {
     $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
     $escapedTitle = Escape-XmlText -Text $Title
 
-    $textNodes = @()
-    $textNodes += "<text id=`"1`">$escapedTitle</text>"
-    $idx = 2
-    foreach ($line in $Lines) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        $textNodes += "<text id=`"$idx`">$(Escape-XmlText -Text $line)</text>"
-        $idx++
-        if ($idx -gt 6) { break }
+    # ToastGeneric shows one title and at most two body texts. Further lines are appended to the second
+    # body text, separated by line breaks (the former ToastText04 template dropped the third line).
+    $bodyLines = @($Lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $bodyTexts = New-Object System.Collections.Generic.List[string]
+    if ($bodyLines.Count -ge 1) {
+        $bodyTexts.Add($bodyLines[0])
+    }
+    if ($bodyLines.Count -ge 2) {
+        $bodyTexts.Add(($bodyLines[1..($bodyLines.Count - 1)] -join "`n"))
+    }
+
+    $textNodes = @("<text>$escapedTitle</text>")
+    foreach ($bodyText in $bodyTexts) {
+        $textNodes += "<text>$(Escape-XmlText -Text $bodyText)</text>"
     }
 
     $xmlString = @"
 <toast>
   <visual>
-    <binding template="ToastText04">
+    <binding template="ToastGeneric">
       $($textNodes -join "`n      ")
     </binding>
   </visual>
@@ -1025,6 +1041,22 @@ function Show-UserToastNotification {
     $toast = New-Object Windows.UI.Notifications.ToastNotification $xmlDoc
     $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId)
     $notifier.Show($toast)
+}
+
+function Start-UserNotificationTask {
+    [CmdletBinding()]
+    param()
+
+    # Without this the queued notification is only shown by the next user run (logon + delay).
+    # Best effort: a failure only means that the notification arrives with that next run.
+    try {
+        $task = Get-ScheduledTask -TaskName $UserTaskName -ErrorAction Stop
+        Start-ScheduledTask -InputObject $task -ErrorAction Stop
+        Write-OrchestratorLog -Message "Started scheduled task '$UserTaskName' to show the queued notification."
+    }
+    catch {
+        Write-OrchestratorLog -Message "Could not start scheduled task '$UserTaskName' (the notification is shown by the next user run): $($_.Exception.Message)" -Level 'WARN'
+    }
 }
 
 function Invoke-UserNotificationDispatch {
@@ -1139,8 +1171,11 @@ function Invoke-UserNotificationDispatch {
 $lockAcquired = $false
 
 try {
-    Enter-OrchestratorLock
-    $lockAcquired = $true
+    $lockAcquired = Enter-OrchestratorLock
+    if (-not $lockAcquired) {
+        Write-OrchestratorLog -Message "Another orchestrator instance is already running (lock '$LockFilePath') - exiting this run." -Level 'WARN'
+        exit 0
+    }
 
     Write-OrchestratorLog -Message "=== Starting Snowmountainer WingetEnterpriseUpdater Core-Orchestrator (Modules: $ModulesRoot) ==="
 
@@ -1155,8 +1190,10 @@ try {
         Sync-SystemScheduledTaskTriggers -TaskTime $cfg.SystemTaskTime -OnLogon $cfg.SystemTaskOnLogon -LogonDelayMinutes $cfg.SystemTaskLogonDelayMinutes
     }
 
+    # Disabled switches off the whole run (RequiredPackages, updates and PostTasks). The trigger
+    # synchronization above and the log cleanup below still run.
     if ($cfg.UpdateMode -eq 'Disabled') {
-        Write-OrchestratorLog -Message 'UpdateMode is set to Disabled - exiting run.'
+        Write-OrchestratorLog -Message 'UpdateMode is set to Disabled - RequiredPackages, updates and PostTasks are skipped, exiting run.'
         Invoke-LogRetentionCleanup -RetentionDays $cfg.LogRetentionDays
         exit 0
     }
@@ -1174,6 +1211,7 @@ try {
     $skippedCount   = 0
     $failedCount    = 0
     $handledIds     = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $rebootPendingIds = New-Object 'System.Collections.Generic.List[string]'
 
     [System.Object[]]$notifyInstalled = @()
     [System.Object[]]$notifyUpdated   = @()
@@ -1222,6 +1260,10 @@ try {
                 -AllowInstall $req.InstallIfMissing `
                 -InstallerOverride $req.InstallerOverride
 
+            if ($reqResult.RebootRequired) {
+                $rebootPendingIds.Add($reqId)
+            }
+
             if ($reqResult.Success) {
                 switch ($reqResult.Action) {
                     'Installed' {
@@ -1232,19 +1274,24 @@ try {
                         $updatedCount++
                         $notifyUpdated = Add-NotificationEvent -EventList $notifyUpdated -PackageId $reqId -Detail 'Required package updated'
                     }
+                    'Deferred' {
+                        $skippedCount++
+                        $notifyDeferred = Add-NotificationEvent -EventList $notifyDeferred -PackageId $reqId -Detail 'Package or files in use'
+                    }
                     'SkippedSystemScope'  { $skippedCount++ }
                     'SkippedMachineScope' { $skippedCount++ }
                 }
 
+                # PostTasks are idempotent and run on every run for a package that is present (installed,
+                # updated or already up to date), so that changes by the application or a user are corrected.
                 $taskList = @($req.PostTasks)
                 if ($taskList.Count -gt 0) {
-                    $runPostTasksInUserAlreadyUpToDate = ((-not $IsSystemAccount) -or ($RunScope -eq 'User')) -and ($reqResult.Action -eq 'AlreadyUpToDate')
-                    if (($reqResult.Action -in @('Installed', 'Updated')) -or $runPostTasksInUserAlreadyUpToDate) {
+                    if ($reqResult.Action -in @('Installed', 'Updated', 'AlreadyUpToDate')) {
                         Write-OrchestratorLog -Message "Running $($taskList.Count) PostTask(s) for '$reqId' (Action: $($reqResult.Action))..."
                         Invoke-RequiredPackagePostTasks -PackageId $reqId -PostTasks $taskList
                     }
                     else {
-                        Write-OrchestratorLog -Message "Skipping $($taskList.Count) PostTask(s) for '$reqId' (Action: $($reqResult.Action) - no install or update performed)."
+                        Write-OrchestratorLog -Message "Skipping $($taskList.Count) PostTask(s) for '$reqId' (Action: $($reqResult.Action))."
                     }
                 }
             }
@@ -1258,7 +1305,11 @@ try {
     ## Phase 2: Regular Package Updates (Whitelist / AllExceptBlacklist)
     ##------------------------------------------------
     Write-OrchestratorLog -Message "Phase 2: Searching for available package updates (RunScope: $RunScope)..."
-    $availableUpdates = Get-AvailableWinGetUpdates
+    $availableUpdates = @(Get-AvailableWinGetUpdates)
+    if (Test-WinGetUpdateScanFailed) {
+        Write-OrchestratorLog -Message 'Phase 2: the update scan failed - no package was evaluated for updates.' -Level 'ERROR'
+        $failedCount++
+    }
     Write-OrchestratorLog -Message "Found packages with available updates: $($availableUpdates.Count)"
 
     foreach ($pkg in $availableUpdates) {
@@ -1307,10 +1358,18 @@ try {
         Write-OrchestratorLog -Message "Starting update: $($pkg.Name) ($pkgId) [$($pkg.InstalledVersion) -> $($pkg.AvailableVersion)]$ovrLogText"
         $updResult = Invoke-WinGetSingleUpdate -Id $pkgId -TargetScope $RunScope -InstallerOverride $phase2Override
 
+        if ($updResult.RebootRequired) {
+            $rebootPendingIds.Add($pkgId)
+        }
+
         if ($updResult.Success) {
             if ($updResult.Action -eq 'Updated') {
                 $updatedCount++
                 $notifyUpdated = Add-NotificationEvent -EventList $notifyUpdated -PackageId $pkgId -Detail "$($pkg.InstalledVersion) -> $($pkg.AvailableVersion)"
+            }
+            elseif ($updResult.Action -eq 'Deferred') {
+                $skippedCount++
+                $notifyDeferred = Add-NotificationEvent -EventList $notifyDeferred -PackageId $pkgId -Detail 'Package or files in use'
             }
         }
         else {
@@ -1330,6 +1389,13 @@ try {
             -Updated $updatedCount `
             -Skipped $skippedCount `
             -Failed $failedCount
+
+        # The queue is otherwise shown only by the next user run (logon + delay). Start the user task now,
+        # so that logged-on users see the notification right after this run.
+        $deferredForToast = if ($cfg.NotifyOnDeferredProcesses) { $notifyDeferred.Count } else { 0 }
+        if ($cfg.EnableUserNotifications -and (($notifyInstalled.Count + $notifyUpdated.Count + $deferredForToast) -gt 0)) {
+            Start-UserNotificationTask
+        }
     }
     else {
         Invoke-UserNotificationDispatch `
@@ -1341,9 +1407,13 @@ try {
     }
 
     Invoke-LogRetentionCleanup -RetentionDays $cfg.LogRetentionDays
+    if ($rebootPendingIds.Count -gt 0) {
+        Write-OrchestratorLog -Message "A restart is required to finish: $($rebootPendingIds -join ', ')" -Level 'WARN'
+    }
     Write-OrchestratorLog -Message "=== Run completed | Installed: $installedCount | Updated: $updatedCount | Skipped: $skippedCount | Failed: $failedCount ==="
 
-    if ($failedCount -gt 0 -and ($updatedCount + $installedCount) -eq 0) {
+    # Any failed package is reported to the task scheduler (Last Run Result), also if others succeeded
+    if ($failedCount -gt 0) {
         exit 1
     }
     exit 0
