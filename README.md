@@ -165,7 +165,7 @@ How policy values combine with `settings.json`:
 Format of the `PostTasks` policy lists: the value name is `<PackageId>` (or `<PackageId>#1`, `<PackageId>#2` for several tasks of the same type), the value data is:
 
 - `CopyFile` / `CopyDirectory`: `SourcePath|DestinationPath|Overwrite`
-- `DeleteFile` / `DeleteDirectory`: `TargetPath`
+- `DeleteFile` / `DeleteDirectory`: the path to delete
 - `SetRegistryValue`: `Hive|KeyPath|ValueName|Value|ValueType`; for `MultiString` separate the items with `|`, for example `HKLM|SOFTWARE\Vendor\App|Modules|Item1|Item2|MultiString`
 
 ## PostTasks Reference
