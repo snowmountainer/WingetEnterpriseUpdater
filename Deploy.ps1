@@ -552,8 +552,9 @@ function Register-UpdaterTasks {
 
     # User task: at logon + 3 minutes, also started by the orchestrator after a SYSTEM run with
     # news. Queue: that start must not be dropped while the logon run is still active.
+    # PSRun takes the PowerShell arguments directly: no 'powershell.exe' in front
     if (Test-Path -LiteralPath $psRun -PathType Leaf) {
-        $userAction = New-ScheduledTaskAction -Execute $psRun -Argument "powershell.exe $arguments -OverrideScope User"
+        $userAction = New-ScheduledTaskAction -Execute $psRun -Argument "$arguments -OverrideScope User"
     }
     else {
         Write-DeployLog -Message "PSRun.exe not found - '$UserTaskName' starts powershell.exe directly (a window may flash)." -Severity Warning
