@@ -16,6 +16,10 @@ Files/Config/settings.json
 *.pfx
 *.p12
 
+# Microsoft.WinGet.Client module: added when the package is built, see README
+SupportFiles/Microsoft.WinGet.Client/*
+!SupportFiles/Microsoft.WinGet.Client/.gitkeep
+
 # Temporary test and build artifacts
 *.tmp
 *.bak
