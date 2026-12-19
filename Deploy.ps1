@@ -176,10 +176,31 @@ function Remove-Tree {
     )
 
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-    if ($null -ne $item) {
-        Remove-FileSystemItem -Item $item
-        Write-DeployLog -Message "Removed '$Path'."
+    if ($null -eq $item) {
+        return
     }
+
+    # A virus scanner or a process that has just ended can hold a file for a moment
+    $attempt = 0
+    while ($true) {
+        $attempt++
+        try {
+            Remove-FileSystemItem -Item $item
+            break
+        }
+        catch {
+            if ($attempt -ge 5) {
+                throw
+            }
+            Write-DeployLog -Message "Could not remove '$Path' (attempt $attempt of 5): $($_.Exception.Message)" -Severity Warning
+            Start-Sleep -Seconds 2
+            $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+            if ($null -eq $item) {
+                break
+            }
+        }
+    }
+    Write-DeployLog -Message "Removed '$Path'."
 }
 
 function Remove-EmptyDirectory {
@@ -573,6 +594,72 @@ function Register-UpdaterTasks {
     Write-DeployLog -Message "Registered '$UserTaskName' (at logon, delay: 3 min)."
 }
 
+# Processes of the updater itself: PSRun.exe and the PowerShell host that runs the orchestrator
+# from the program folder. Child processes such as winget.exe or installers are not included.
+function Get-UpdaterProcess {
+    [CmdletBinding()]
+    param()
+
+    $prefix = $ProgramDir.TrimEnd('\') + '\'
+    $comparison = [System.StringComparison]::OrdinalIgnoreCase
+
+    try {
+        $candidates = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'PSRun.exe' OR Name = 'powershell.exe'" -ErrorAction Stop)
+    }
+    catch {
+        Write-DeployLog -Message "Could not list the running processes: $($_.Exception.Message)" -Severity Warning
+        return
+    }
+
+    foreach ($process in $candidates) {
+        if ($process.ProcessId -eq $PID) { continue }
+
+        $inProgramDir = (($process.ExecutablePath) -and $process.ExecutablePath.StartsWith($prefix, $comparison)) -or
+        (($process.CommandLine) -and $process.CommandLine.IndexOf($prefix, $comparison) -ge 0)
+        if ($inProgramDir) {
+            $process
+        }
+    }
+}
+
+# Stop-ScheduledTask does not reliably end a run that is already active: the orchestrator kept
+# running and held PSRun.exe and the module DLLs open, so Uninstall failed half way. This waits
+# a short time and then ends what is left.
+function Stop-UpdaterProcesses {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [System.Int32]$GraceSeconds = 10
+    )
+
+    $running = @(Get-UpdaterProcess)
+    if ($running.Count -eq 0) {
+        return
+    }
+
+    $ids = ($running | ForEach-Object { $_.ProcessId }) -join ', '
+    Write-DeployLog -Message "Waiting up to $GraceSeconds s for the running updater to end (PID $ids)." -Severity Warning
+
+    $deadline = (Get-Date).AddSeconds($GraceSeconds)
+    while ($running.Count -gt 0 -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 1
+        $running = @(Get-UpdaterProcess)
+    }
+
+    foreach ($process in $running) {
+        Write-DeployLog -Message "Ending '$($process.Name)' (PID $($process.ProcessId)): it did not stop with the task." -Severity Warning
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline -and @(Get-UpdaterProcess).Count -gt 0) {
+        Start-Sleep -Seconds 1
+    }
+    if (@(Get-UpdaterProcess).Count -gt 0) {
+        Write-DeployLog -Message 'An updater process is still running; files may stay locked.' -Severity Warning
+    }
+}
+
 function Stop-UpdaterTasks {
     [CmdletBinding()]
     param(
@@ -593,6 +680,8 @@ function Stop-UpdaterTasks {
             Write-DeployLog -Message "Unregistered task '$name'."
         }
     }
+
+    Stop-UpdaterProcesses
 }
 
 ##================================================
@@ -694,13 +783,11 @@ function Uninstall-Updater {
 
     Stop-UpdaterTasks -Unregister
 
+    # The module goes first, while install-state.json still exists. If a file stays locked, the run
+    # fails here and can simply be repeated. Deleting the state first would leave the module behind
+    # with nothing that remembers it.
     foreach ($version in @(Get-InstalledModuleVersions)) {
-        try {
-            Remove-Tree -Path (Join-Path -Path $ModuleTargetRoot -ChildPath $version)
-        }
-        catch {
-            Write-DeployLog -Message "Module $ModuleName $version is in use and could not be removed completely: $($_.Exception.Message)" -Severity Warning
-        }
+        Remove-Tree -Path (Join-Path -Path $ModuleTargetRoot -ChildPath $version)
     }
     Remove-EmptyDirectory -Path $ModuleTargetRoot
 
@@ -713,13 +800,29 @@ function Uninstall-Updater {
         Remove-PolicyTemplate -Name 'Snowmountainer'
     }
 
-    Remove-Tree -Path $ProgramDir
-    Remove-EmptyDirectory -Path $ProgramVendorDir
-
-    Remove-PlantedLink -Path $DataVendorDir
-    Remove-Tree -Path $DataDir
-    Remove-Tree -Path $QuarantineDir
-    Remove-EmptyDirectory -Path $DataVendorDir
+    # A failure in one place must not leave the other one behind
+    $failures = @()
+    try {
+        Remove-Tree -Path $ProgramDir
+        Remove-EmptyDirectory -Path $ProgramVendorDir
+    }
+    catch {
+        $failures += "program folder: $($_.Exception.Message)"
+        Write-DeployLog -Message "Could not remove the program folder: $($_.Exception.Message)" -Severity Error
+    }
+    try {
+        Remove-PlantedLink -Path $DataVendorDir
+        Remove-Tree -Path $DataDir
+        Remove-Tree -Path $QuarantineDir
+        Remove-EmptyDirectory -Path $DataVendorDir
+    }
+    catch {
+        $failures += "data folder: $($_.Exception.Message)"
+        Write-DeployLog -Message "Could not remove the data folder: $($_.Exception.Message)" -Severity Error
+    }
+    if ($failures.Count -gt 0) {
+        throw "Uninstall is incomplete ($($failures -join '; ')). Run it again once nothing uses these files."
+    }
 }
 
 ##================================================

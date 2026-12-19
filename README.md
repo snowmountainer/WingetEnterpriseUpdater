@@ -58,7 +58,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Deploy.ps1 -Deployment
 
 `Install` and `Repair` are identical and can be repeated at any time.
 
-1. Checks the package (both module scripts present, `Files\Config\settings.json`, if supplied, is a JSON object) and stops running tasks.
+1. Checks the package (both module scripts present, `Files\Config\settings.json`, if supplied, is a JSON object) and stops running tasks. An update that is still running is given 10 seconds to end and is then terminated (only `PSRun.exe` and the PowerShell host of the orchestrator, not `winget.exe` or installers).
 2. Secures `%ProgramData%\Snowmountainer` (see [Security](#security)).
 3. Copies `Modules` and `PSRun` to `%ProgramFiles%\Snowmountainer\WingetEnterpriseUpdater`.
 4. Copies the ADMX/ADML files to `%SystemRoot%\PolicyDefinitions`.
@@ -71,6 +71,8 @@ If there is neither a `settings.json` nor a policy, the install succeeds with a 
 ### What Uninstall does
 
 Removes both tasks, the program folder, the ADMX/ADML files, the data folder under `%ProgramData%` (configuration, machine logs and state) and the module version that this script installed. It leaves the policy registry values and the per-user data under `%LocalAppData%`.
+
+A running update is ended first (see above). If a file stays locked, Uninstall exits with 1 and can be repeated. The module is removed first for exactly that reason: the record of what this script installed is deleted last.
 
 ### Optional package content
 
