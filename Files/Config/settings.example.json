@@ -1,0 +1,143 @@
+{
+  "UpdateMode": "AllExceptBlacklist",
+  "SkipIfProcessRunning": true,
+  "LogRetentionDays": 30,
+  "SystemTaskTime": "07:00",
+  "SystemTaskOnLogon": true,
+  "SystemTaskLogonDelayMinutes": 10,
+  "SystemTaskCooldownMinutes": 120,
+  "EnableUserNotifications": true,
+  "NotifyOnDeferredProcesses": true,
+  "Whitelist": [],
+  "Blacklist": [
+    "Microsoft.Office",
+    "Microsoft.Edge",
+    "Microsoft.WindowsADK",
+    "Microsoft.WindowsADK.WinPEAddon"
+  ],
+  "InstallerOverrides": {
+    "Vendor.ExampleApp": "ALLUSERS=1"
+  },
+  "ProcessMap": {
+    "Google.Chrome": [
+      "chrome"
+    ],
+    "Mozilla.Firefox": [
+      "firefox"
+    ],
+    "Adobe.Acrobat.Reader.64-bit": [
+      "Acrobat",
+      "AcroRd32"
+    ],
+    "Adobe.Acrobat.Pro": [
+      "Acrobat",
+      "AcroDist"
+    ],
+    "TrackerSoftware.PDF-XChangeEditor": [
+      "PDFXEdit"
+    ],
+    "7zip.7zip": [
+      "7zFM",
+      "7zG"
+    ],
+    "Notepad++.Notepad++": [
+      "notepad++"
+    ],
+    "Zoom.ZoomWorkplace": [
+      "Zoom",
+      "CptHost"
+    ],
+    "PuTTY.PuTTY": [
+      "putty",
+      "pageant"
+    ],
+    "WinSCP.WinSCP": [
+      "WinSCP"
+    ],
+    "Microsoft.RemoteDesktopClient": [
+      "msrdc"
+    ],
+    "Omnissa.HorizonClient": [
+      "vmware-view",
+      "horizon-client"
+    ],
+    "Citrix.Workspace": [
+      "wfica32",
+      "CDViewer"
+    ],
+    "VideoLAN.VLC": [
+      "vlc"
+    ],
+    "KeePassXCTeam.KeePassXC": [
+      "KeePassXC"
+    ],
+    "DominikReichl.KeePass": [
+      "KeePass"
+    ]
+  },
+  "RequiredPackages": [
+    {
+      "Id": "7zip.7zip",
+      "Scope": "System",
+      "InstallIfMissing": true,
+      "InstallerOverride": null,
+      "PostTasks": [
+        {
+          "Type": "RemoveDesktopShortcuts",
+          "NamePattern": "*7-Zip*"
+        }
+      ]
+    },
+    {
+      "Id": "Vendor.ExampleApp",
+      "Scope": "System",
+      "InstallIfMissing": true,
+      "InstallerOverride": "ALLUSERS=1",
+      "PostTasks": [
+        {
+          "Type": "RemoveDesktopShortcuts",
+          "NamePattern": "*ExampleApp*"
+        },
+        {
+          "Type": "CopyFile",
+          "SourcePath": "%ProgramData%\\Snowmountainer\\WingetEnterpriseUpdater\\Specifications\\Vendor.ExampleApp\\license.key",
+          "DestinationPath": "%ProgramData%\\Vendor\\ExampleApp\\license.key",
+          "Overwrite": false
+        },
+        {
+          "Type": "DeleteFile",
+          "Path": "%ProgramData%\\Vendor\\ExampleApp\\obsolete.cfg"
+        },
+        {
+          "Type": "DeleteDirectory",
+          "Path": "%ProgramData%\\Vendor\\ExampleApp\\TempCache"
+        },
+        {
+          "Type": "SetRegistryValue",
+          "Hive": "HKLM",
+          "KeyPath": "SOFTWARE\\Vendor\\ExampleApp",
+          "ValueName": "DisableAutoUpdate",
+          "Value": 1,
+          "ValueType": "DWord"
+        }
+      ]
+    },
+    {
+      "Id": "Vendor.ExampleApp",
+      "Scope": "User",
+      "InstallIfMissing": false,
+      "PostTasks": [
+        {
+          "Type": "CopyFile",
+          "SourcePath": "%ProgramData%\\Snowmountainer\\WingetEnterpriseUpdater\\Specifications\\Vendor.ExampleApp\\Roaming\\ExampleApp\\config.toml",
+          "DestinationPath": "%APPDATA%\\ExampleApp\\config.toml",
+          "Overwrite": false
+        },
+        {
+          "Type": "DeleteDirectory",
+          "Path": "%APPDATA%\\ExampleApp\\LegacyCache"
+        }
+      ]
+    }
+  ]
+}

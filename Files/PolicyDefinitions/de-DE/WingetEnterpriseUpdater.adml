@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.2"
+                           schemaVersion="1.0"
+                           xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Winget Enterprise Updater</displayName>
+  <description>Richtlinien für den automatisierten WinGet-Paket- und Update-Orchestrator von Snowmountainer.</description>
+  <resources>
+    <stringTable>
+      <string id="SUPPORTED_Windows10_0">Windows 10 / Windows 11</string>
+
+      <string id="WingetEnterpriseUpdaterCat">Winget Enterprise Updater</string>
+      <string id="WingetEnterpriseUpdaterCat_Help">Konfiguriert den Snowmountainer Winget Enterprise Updater. Richtlinieneinstellungen überschreiben die lokale settings.json.</string>
+
+      <string id="ScheduleNotifyCat">Zeitplan &amp; Benachrichtigungen</string>
+      <string id="ScheduleNotifyCat_Help">Steuert Trigger-Zeitpunkte, Abkühlzeit (Cooldown) und Benutzerbenachrichtigungen.</string>
+
+      <string id="PackagesListsCat">Pakete, Listen &amp; Prozesszuordnung</string>
+      <string id="PackagesListsCat_Help">Konfiguriert Whitelist, Blacklist, Pflichtpakete (RequiredPackages), Installer-Parameter und laufende Prozessprüfungen.</string>
+
+      <string id="PostTasksCat">PostTasks (Nachbearbeitung)</string>
+      <string id="PostTasksCat_Help">Definiert Datei-, Verzeichnis- und Registry-Aktionen nach Installation oder Aktualisierung eines RequiredPackage.</string>
+
+      <!-- General & Execution -->
+      <string id="UpdateMode">Aktualisierungsmodus (UpdateMode)</string>
+      <string id="UpdateMode_Help">Legt fest, welche Pakete in Phase 2 aktualisiert werden (Alle ausser Blacklist, nur Whitelist oder deaktiviert).</string>
+      <string id="UpdateMode_AllExceptBlacklist">AllExceptBlacklist (Alle ausser Blacklist)</string>
+      <string id="UpdateMode_WhitelistOnly">WhitelistOnly (Nur Whitelist)</string>
+      <string id="UpdateMode_Disabled">Disabled (Deaktiviert)</string>
+
+      <string id="SkipIfProcessRunning">Update überspringen, wenn Anwendung läuft</string>
+      <string id="SkipIfProcessRunning_Help">Überspringt Installationen und Updates für Pakete, deren zugeordnete Prozesse in der ProcessMap aktuell ausgeführt werden.</string>
+
+      <string id="LogRetentionDays">Log-Aufbewahrungsdauer (Tage)</string>
+      <string id="LogRetentionDays_Help">Anzahl der Tage, nach denen ältere Logdateien automatisch bereinigt werden (Standard: 30).</string>
+
+      <!-- Schedule & Notifications -->
+      <string id="SystemTaskTime">Tägliche Ausführungszeit des System-Tasks (HH:mm)</string>
+      <string id="SystemTaskTime_Help">Uhrzeit im 24-Stunden-Format (z. B. 07:30), auf die der tägliche Trigger des System-Tasks synchronisiert wird.</string>
+
+      <string id="SystemTaskOnLogon">System-Task zusätzlich bei Benutzeranmeldung ausführen</string>
+      <string id="SystemTaskOnLogon_Help">Aktiviert oder deaktiviert den Anmelde-Trigger am geplanten System-Task.</string>
+
+      <string id="SystemTaskLogonDelayMinutes">Anmeldeverzögerung des System-Tasks (Minuten)</string>
+      <string id="SystemTaskLogonDelayMinutes_Help">Wartezeit in Minuten nach der Anmeldung, bevor der System-Task startet (Standard: 10).</string>
+
+      <string id="SystemTaskCooldownMinutes">Abkühlzeit zwischen System-Läufen (Minuten)</string>
+      <string id="SystemTaskCooldownMinutes_Help">Mindestabstand in Minuten zwischen zwei System-Läufen, um doppelte Ausführungen (z. B. Logon kurz nach Zeitplan) zu verhindern.</string>
+
+      <string id="EnableUserNotifications">Benutzer-Toast-Benachrichtigungen aktivieren</string>
+      <string id="EnableUserNotifications_Help">Zeigt im Benutzerkontext Toast-Benachrichtigungen an, wenn Pakete installiert, aktualisiert oder wegen laufender Prozesse zurückgestellt wurden.</string>
+
+      <string id="NotifyOnDeferredProcesses">Benachrichtigen bei zurückgestellten laufenden Anwendungen</string>
+      <string id="NotifyOnDeferredProcesses_Help">Schliesst Pakete, die wegen laufender Prozesse übersprungen wurden, in die Benutzerbenachrichtigung ein.</string>
+
+      <!-- Package Lists & Overrides -->
+      <string id="Whitelist">Whitelist (Erlaubte Paket-IDs)</string>
+      <string id="Whitelist_Help">Liste der WinGet-Paket-IDs (z. B. 7zip.7zip), die im Modus WhitelistOnly aktualisiert werden.</string>
+
+      <string id="Blacklist">Blacklist (Ausgeschlossene Paket-IDs)</string>
+      <string id="Blacklist_Help">Liste der WinGet-Paket-IDs, die von Installationen und Updates ausgeschlossen werden.</string>
+
+      <string id="RequiredPackages">Pflichtpakete (RequiredPackages)</string>
+      <string id="RequiredPackages_Help">Wertname: WinGet-Paket-ID. Wert: Scope|InstallIfMissing|InstallerOverride|ShortcutPattern (z. B. System|true|ALLUSERS=1|*WordCraft*).</string>
+
+      <string id="InstallerOverrides">Installer-Parameter-Overrides (InstallerOverrides)</string>
+      <string id="InstallerOverrides_Help">Wertname: WinGet-Paket-ID. Wert: Zusätzliche Silent-Installationsparameter (z. B. ALLUSERS=1).</string>
+
+      <string id="ProcessMap">Prozesszuordnung (ProcessMap)</string>
+      <string id="ProcessMap_Help">Wertname: WinGet-Paket-ID. Wert: Komma- oder semikolongetrennte Prozessnamen ohne .exe (z. B. Acrobat,AcroRd32).</string>
+
+      <!-- PostTasks -->
+      <string id="PostTask_CopyFile">PostTask: Datei kopieren (CopyFile)</string>
+      <string id="PostTask_CopyFile_Help">Kopiert eine Datei nach Installation oder Aktualisierung eines RequiredPackage. Wertname: Paket-ID (oder Paket-ID#1). Wert: Quellpfad|Zielpfad|Overwrite (z. B. %ProgramData%\...\key.txt|%ProgramData%\...\key.txt|false).</string>
+
+      <string id="PostTask_CopyDirectory">PostTask: Verzeichnis kopieren (CopyDirectory)</string>
+      <string id="PostTask_CopyDirectory_Help">Kopiert ein Verzeichnis rekursiv nach Installation oder Aktualisierung eines RequiredPackage. Wertname: Paket-ID (oder Paket-ID#1). Wert: Quellpfad|Zielpfad|Overwrite.</string>
+
+      <string id="PostTask_DeleteFile">PostTask: Datei löschen (DeleteFile)</string>
+      <string id="PostTask_DeleteFile_Help">Löscht eine einzelne Datei nach Installation oder Aktualisierung eines RequiredPackage. Wertname: Paket-ID (oder Paket-ID#1). Wert: Zielpfad (z. B. %ProgramData%\Hersteller\temp.cfg oder %APPDATA%\App\cache.dat).</string>
+
+      <string id="PostTask_DeleteDirectory">PostTask: Verzeichnis löschen (DeleteDirectory)</string>
+      <string id="PostTask_DeleteDirectory_Help">Löscht ein Verzeichnis rekursiv nach Installation oder Aktualisierung eines RequiredPackage (geschützte Wurzel- und Profilpfade werden blockiert). Wertname: Paket-ID (oder Paket-ID#1). Wert: Zielverzeichnis (z. B. %ProgramData%\Hersteller\Cache oder %APPDATA%\App\Temp).</string>
+
+      <string id="PostTask_SetRegistryValue">PostTask: Registry-Wert setzen (SetRegistryValue)</string>
+      <string id="PostTask_SetRegistryValue_Help">Setzt einen Registry-Wert nach Installation oder Aktualisierung eines RequiredPackage. Wertname: Paket-ID (oder Paket-ID#1). Wert: Hive|KeyPath|ValueName|Value|ValueType (ValueType: String, ExpandString, DWord, QWord oder MultiString mit |-getrennten Einträgen).</string>
+    </stringTable>
+
+    <presentationTable>
+      <presentation id="UpdateMode">
+        <dropdownList refId="UpdateModeEnum" defaultItem="0" noSort="true">Aktualisierungsmodus:</dropdownList>
+      </presentation>
+      <presentation id="LogRetentionDays">
+        <decimalTextBox refId="LogRetentionDaysVal" defaultValue="30" spinStep="1">Aufbewahrungsdauer in Tagen:</decimalTextBox>
+      </presentation>
+      <presentation id="SystemTaskTime">
+        <textBox refId="SystemTaskTimeVal">
+          <label>Tägliche Startzeit (HH:mm):</label>
+          <defaultValue>07:00</defaultValue>
+        </textBox>
+      </presentation>
+      <presentation id="SystemTaskLogonDelayMinutes">
+        <decimalTextBox refId="SystemTaskLogonDelayMinutesVal" defaultValue="10" spinStep="1">Verzögerung nach Anmeldung (Minuten):</decimalTextBox>
+      </presentation>
+      <presentation id="SystemTaskCooldownMinutes">
+        <decimalTextBox refId="SystemTaskCooldownMinutesVal" defaultValue="120" spinStep="5">Abkühlzeit (Minuten):</decimalTextBox>
+      </presentation>
+      <presentation id="Whitelist">
+        <listBox refId="WhitelistList">Erlaubte WinGet-Paket-IDs:</listBox>
+      </presentation>
+      <presentation id="Blacklist">
+        <listBox refId="BlacklistList">Ausgeschlossene WinGet-Paket-IDs:</listBox>
+      </presentation>
+      <presentation id="RequiredPackages">
+        <listBox refId="RequiredPackagesList">Pflichtpakete (Wertname: Paket-ID | Wert: Scope|InstallIfMissing|Override|ShortcutPattern):</listBox>
+      </presentation>
+      <presentation id="InstallerOverrides">
+        <listBox refId="InstallerOverridesList">Overrides (Wertname: Paket-ID | Wert: Parameter):</listBox>
+      </presentation>
+      <presentation id="ProcessMap">
+        <listBox refId="ProcessMapList">Prozesszuordnung (Wertname: Paket-ID | Wert: Prozess1,Prozess2):</listBox>
+      </presentation>
+      <presentation id="PostTask_CopyFile">
+        <listBox refId="CopyFileList">CopyFile (Wertname: Paket-ID[#n] | Wert: Quelle|Ziel|Overwrite):</listBox>
+      </presentation>
+      <presentation id="PostTask_CopyDirectory">
+        <listBox refId="CopyDirectoryList">CopyDirectory (Wertname: Paket-ID[#n] | Wert: Quelle|Ziel|Overwrite):</listBox>
+      </presentation>
+      <presentation id="PostTask_DeleteFile">
+        <listBox refId="DeleteFileList">DeleteFile (Wertname: Paket-ID[#n] | Wert: Dateipfad):</listBox>
+      </presentation>
+      <presentation id="PostTask_DeleteDirectory">
+        <listBox refId="DeleteDirectoryList">DeleteDirectory (Wertname: Paket-ID[#n] | Wert: Verzeichnispfad):</listBox>
+      </presentation>
+      <presentation id="PostTask_SetRegistryValue">
+        <listBox refId="SetRegistryValueList">SetRegistryValue (Wertname: Paket-ID[#n] | Wert: Hive|KeyPath|ValueName|Value|ValueType):</listBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

@@ -1,0 +1,38 @@
+# Runtime logs and lockfiles
+*.log
+Logs/
+orchestrator.lock
+
+# Runtime state and notification queues
+last-system-run.json
+notification-state.json
+pending-system.json
+Notifications/
+
+# Production / local configurations and license keys
+Files/Config/settings.json
+*Key.txt
+*.lic
+*.pfx
+*.p12
+
+# Microsoft.WinGet.Client module: added when the package is built, see README
+SupportFiles/Microsoft.WinGet.Client/*
+!SupportFiles/Microsoft.WinGet.Client/.gitkeep
+
+# Temporary test and build artifacts
+*.tmp
+*.bak
+*.zip
+dist/
+out/
+RepositoryStructure.txt
+
+# Editor and OS metadata
+.vscode/
+.idea/
+Thumbs.db
+**/Thumbs.db
+Desktop.ini
+ehthumbs.db
+.DS_Store
