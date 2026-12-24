@@ -1352,6 +1352,16 @@ try {
             }
         }
 
+        if ($RunScope -eq 'System') {
+            # winget also lists upgradable packages that are not installed machine-wide (framework packages,
+            # for example). The machine-scope upgrade finds nothing for them.
+            if (-not (Test-WinGetListEntry -Id $pkgId -Scope 'machine')) {
+                Write-OrchestratorLog -Message "Skipping '$pkgId' in System run (no installation found at machine scope)."
+                $skippedCount++
+                continue
+            }
+        }
+
         $phase2Override = if ($cfg.InstallerOverrides.ContainsKey($pkgId)) { $cfg.InstallerOverrides[$pkgId] } else { $null }
         $ovrLogText = if (-not [string]::IsNullOrWhiteSpace($phase2Override)) { " [Override: $phase2Override]" } else { '' }
 

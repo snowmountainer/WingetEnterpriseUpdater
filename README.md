@@ -35,6 +35,8 @@ Both tasks run `Core-Orchestrator.ps1`, which loads `Invoke-WinGetWorker.ps1`. A
 
 Only the `winget` source is used. Packages from the Microsoft Store source are out of scope, because they cannot be updated from the `SYSTEM` account.
 
+Phase 2 follows the scope of the run: the `SYSTEM` run only updates packages that are installed machine-wide, the user run only those installed for the user. A package that winget lists as upgradable but that is not installed in the scope of the current run (framework packages such as `Microsoft.VCLibs.Desktop.14` or `Microsoft.WindowsAppRuntime.*`, for example) is skipped and logged, not counted as a failure.
+
 ## Requirements
 
 - Windows 10 (1809+) or Windows 11

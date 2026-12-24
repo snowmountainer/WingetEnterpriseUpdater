@@ -52,6 +52,7 @@ $script:UpdateScanFailed         = $false
 #   Success  : the package is in the requested state
 #   UpToDate : nothing to do
 #   Deferred : package or files in use - retried by the next run
+#   Failed   : listed only to name the code in the log; every code that is not listed is a failure as well
 $script:WinGetExitCodeMap = @{
     '0'           = @{ Outcome = 'Success';  RebootRequired = $false; Name = 'OK' }
     '-1978334967' = @{ Outcome = 'Success';  RebootRequired = $true;  Name = 'INSTALL_REBOOT_REQUIRED_TO_FINISH' }          # 0x8A150109
@@ -64,6 +65,7 @@ $script:WinGetExitCodeMap = @{
     '-1978334974' = @{ Outcome = 'Deferred'; RebootRequired = $false; Name = 'INSTALL_INSTALL_IN_PROGRESS' }                 # 0x8A150102
     '-1978334973' = @{ Outcome = 'Deferred'; RebootRequired = $false; Name = 'INSTALL_FILE_IN_USE' }                         # 0x8A150103
     '-1978334959' = @{ Outcome = 'Deferred'; RebootRequired = $false; Name = 'INSTALL_PACKAGE_IN_USE_BY_APPLICATION' }       # 0x8A150111
+    '-1978335212' = @{ Outcome = 'Failed';   RebootRequired = $false; Name = 'NO_APPLICATIONS_FOUND' }                       # 0x8A150014
 }
 
 function Write-WorkerLog {
